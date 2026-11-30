@@ -1,0 +1,3 @@
+# The GNU toolchain's dlltool breaks on paths with spaces, so build outside this folder.
+[build]
+target-dir = "C:/bghub2_target"

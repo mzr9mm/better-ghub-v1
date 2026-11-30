@@ -1,0 +1,10 @@
+backups/
+*.exe
+*.dll
+*.log
+log*.txt
+config*.json
+node_modules/
+app/ui/dist/
+app/gen/
+target/
