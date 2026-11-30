@@ -98,6 +98,14 @@ fn main() {
             c.brightness = 60;
             let presets: Vec<_> = lighting::PRESETS.iter().map(|(id, n)| serde_json::json!({ "id": id, "name": n, "keys": lighting::preset(id) })).collect();
             let extra: Vec<_> = bghub::actions::EXTRA.iter().map(|x| serde_json::json!([x.0, x.1])).collect();
+            c.add_eve();
+            let mk = |e: Effect| bghub::config::Lighting { mode: bghub::config::LightMode::Effect, effect: e, ..Default::default() };
+            let mut loops = serde_json::Map::new();
+            for n in ["aurora", "plasma", "rain", "ember", "starlight", "breathing", "scanner", "wave", "cycle", "ripple", "reactive", "nebula", "shockwave", "water", "lightning", "fireworks", "gravity", "heat", "comet", "energy"] {
+                let e: Effect = serde_json::from_value(n.into()).unwrap();
+                loops.insert(n.into(), serde_json::json!(lighting::loop_frames(&mk(e))));
+            }
+            if let Some(p) = a.get(1) { std::fs::write(p, serde_json::to_string(&loops).unwrap()).unwrap(); }
             println!("{}", serde_json::json!({ "config": c, "layout": bghub::layout::KEYS, "presets": presets, "extra": extra, "autostart": false }));
         }
         // power <flags> <events> <reply: none|0..3>: how the firmware reports activity.
@@ -124,6 +132,64 @@ fn main() {
             println!("{:#?}", e.state());
             e.shutdown();
         }
-        _ => println!("info | lights [s] | mouse [s] | engine [s]"),
+        // What the firmware answers to lighting commands in each control and power state.
+        Some("refusals") => {
+            let k = keyboard();
+            let i = k.features().iter().find(|f| f.0 == g915::F_PERKEY).unwrap().1;
+            let probe = |what: &str| {
+                let fx = k.call(g915::F_RGB, 1, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]).map(|_| ());
+                let pk = k.ch.request(k.dev, i, 1, &[0x01, 255, 0, 0, 0xFF]).map(|_| ());
+                let end = k.ch.request(k.dev, i, 7, &[]).map(|_| ());
+                println!("{what}: effect {fx:?}  per-key {pk:?}  frame end {end:?}  sw {:02X?}  power {:?}", k.call(g915::F_RGB, 5, &[0]).map(|r| r[..3].to_vec()), k.power());
+            };
+            for m in [1u8, 2, 3, 0] { println!("set power {m}: {:?}", k.call(g915::F_RGB, 8, &[1, m]).map(|r| r[..3].to_vec())); std::thread::sleep(Duration::from_millis(400)); probe(&format!("power {m}")); }
+            let _ = k.full_power();
+            println!("software control off {:?}", k.call(g915::F_RGB, 5, &[1, 0, 0]).map(|_| ())); std::thread::sleep(Duration::from_millis(300)); probe("no software control");
+            println!("onboard mode {:?}", k.call(g915::F_ONBOARD, 1, &[1]).map(|_| ())); std::thread::sleep(Duration::from_millis(300)); probe("onboard mode");
+            println!("sw control while onboard {:?}", k.call(g915::F_RGB, 5, &[1, 3, 5]).map(|_| ())); probe("onboard mode + software control");
+            println!("brightness 0 {:?}", k.set_brightness(0)); std::thread::sleep(Duration::from_millis(300)); probe("brightness 0");
+            let _ = k.set_brightness(50);
+            println!("restore {:?}", k.take_control());
+            probe("restored");
+        }
+        // Takes software control away, to see the app notice and take it back.
+        Some("drop") => { let k = keyboard(); println!("{:?}", k.call(g915::F_RGB, 5, &[1, 0, 0]).map(|_| ())); }
+        // idle [secs]: reads the firmware's own lighting timeouts, or sets both.
+        Some("idle") => {
+            let k = keyboard();
+            println!("before {:02X?}", k.call(g915::F_RGB, 7, &[0]).map(|r| r[..8].to_vec()));
+            if let Some(v) = a.get(1).and_then(|s| s.parse::<u16>().ok()) {
+                let [h, l] = v.to_be_bytes();
+                println!("set {:02X?}", k.call(g915::F_RGB, 7, &[1, 0, 0, h, l, h, l]).map(|r| r[..8].to_vec()));
+                println!("after {:02X?}", k.call(g915::F_RGB, 7, &[0]).map(|r| r[..8].to_vec()));
+            }
+        }
+        // watch [secs]: polls power mode and control, printing every change and event.
+        Some("watch") => {
+            let k = keyboard();
+            let (t, mut last) = (Instant::now(), String::new());
+            while t.elapsed() < Duration::from_secs(secs(1, 60)) {
+                let now = format!("power {:?} owns {:?}", k.power(), k.owns_lights());
+                if now != last { println!("{:6.1} {now}", t.elapsed().as_secs_f32()); last = now; }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+        Some("idlerace") => println!("reads, inputs, ahead, most ms: {:?}", bghub::system::idle_race(secs(1, 20) as f32)),
+        // Counts what the EVE reader recognises in the logs already on disk.
+        Some("evelog") => {
+            let mut n = std::collections::BTreeMap::new();
+            for f in std::fs::read_dir(bghub::system::documents().join("EVE/logs/Gamelogs")).unwrap().flatten() {
+                for l in String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).lines() {
+                    if let Some((k, _)) = bghub::eve::parse(l) { *n.entry(format!("{k:?}")).or_insert(0) += 1; }
+                }
+            }
+            println!("{n:?}");
+        }
+        // Listens without sending anything; BGHUB_TRACE=1 shows replies meant for other programs too.
+        Some("sniff") => {
+            let _ch = [g915::PID_WIRED, g915::PID_LIGHTSPEED].into_iter().find_map(|p| Channel::open(p, printer("kb")).ok()).expect("keyboard not found");
+            std::thread::sleep(Duration::from_secs(secs(1, 60)));
+        }
+        _ => println!("refusals | sniff [s] | info | lights [s] | mouse [s] | engine [s]"),
     }
 }

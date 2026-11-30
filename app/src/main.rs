@@ -38,13 +38,25 @@ fn frame(e: E) -> Vec<u8> { e.frame().concat() }
 #[tauri::command]
 fn get_config(e: E) -> Config { e.cfg.read().unwrap().clone() }
 #[tauri::command]
-fn set_config(e: E, config: Config) -> Result<(), String> { e.set_config(config) }
+fn set_config(app: AppHandle, e: E, config: Config) -> Result<(), String> { match_title_bar(&app, &config.theme); e.set_config(config) }
 #[tauri::command]
 fn choose_profile(e: E, id: String) { e.choose_profile(&id) }
 #[tauri::command]
 fn set_bank(e: E, bank: u8) { e.set_bank(bank) }
 #[tauri::command]
 fn preview_off(e: E) { e.preview_off() }
+#[tauri::command]
+fn try_light(e: E, lighting: Option<config::Lighting>) { e.try_light(lighting) }
+#[tauri::command]
+async fn loop_frames(lighting: config::Lighting) -> Vec<u8> { lighting::loop_frames(&lighting) }
+#[tauri::command]
+fn eve_demo(e: E) { e.inner().eve_demo() }
+#[tauri::command]
+fn add_eve_profile(e: E) -> Result<(), String> {
+    let mut c = e.cfg.read().unwrap().clone();
+    if c.add_eve() { e.set_config(c)?; }
+    Ok(())
+}
 #[tauri::command]
 fn set_hands_off(e: E, on: bool) { e.set_hands_off(on) }
 #[tauri::command]
@@ -162,6 +174,9 @@ fn leave(app: &AppHandle) {
     app.state::<Arc<Engine>>().shutdown();
     app.exit(0);
 }
+fn match_title_bar(app: &AppHandle, theme: &str) {
+    if let Some(w) = app.get_webview_window("main") { let _ = w.set_theme(Some(if theme == "light" { tauri::Theme::Light } else { tauri::Theme::Dark })); }
+}
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -180,6 +195,7 @@ fn main() {
             // Started here, after the single-instance check, so a second launch never touches the devices.
             let (cfg, warn) = config::load();
             let hidden = cfg.start_hidden || std::env::args().any(|a| a == "--hidden");
+            match_title_bar(app.handle(), &cfg.theme);
             let engine = Engine::start(cfg);
             if let Some(w) = warn { engine.notice(w); }
             app.manage(engine.clone());
@@ -222,7 +238,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            boot, frame, get_config, set_config, choose_profile, set_bank, preview_off, set_hands_off, reconnect, test_action, record_start, record_stop, logs, window_exes,
+            boot, frame, get_config, set_config, choose_profile, set_bank, preview_off, try_light, loop_frames, eve_demo, add_eve_profile, set_hands_off, reconnect, test_action, record_start, record_stop, logs, window_exes,
             set_autostart, stop_conflict, onboard_read, onboard_backup, onboard_write, onboard_restore, onboard_select, open_folder, quit
         ])
         .run(tauri::generate_context!())

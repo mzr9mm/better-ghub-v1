@@ -16,7 +16,7 @@ export type Action =
   | { type: 'dpiCycle'; steps: number[] }
   | { type: 'dpiShift'; dpi: number }
   | { type: 'gesture'; tap: Action; up: Action; down: Action; left: Action; right: Action };
-export interface Lighting { mode: 'keys' | 'effect' | 'onboard' | 'off'; keys: Record<string, Rgb>; effect: string; speed: number; a: Rgb; b: Rgb }
+export interface Lighting { mode: 'keys' | 'effect' | 'onboard' | 'off'; keys: Record<string, Rgb>; effect: string; speed: number; a: Rgb; b: Rgb; overlay?: string | null; game?: string | null }
 export interface Bank { lighting: Lighting; gkeys: Action[]; remaps: Record<string, Action> }
 export interface MouseCfg {
   dpi: number; ratchet: boolean; smartshift: boolean; threshold: number; wheel_invert: boolean;
@@ -26,7 +26,7 @@ export interface Profile { id: string; name: string; apps: string[]; banks: Bank
 export interface Config {
   theme: string; auto_switch: boolean; start_hidden: boolean; brightness: number;
   sleep: { dim_secs: number; dim_level: number; off_secs: number; off_anim: string };
-  presets: { name: string; keys: Record<string, Rgb> }[]; profiles: Profile[];
+  presets: { name: string; keys: Record<string, Rgb>; lighting?: Lighting | null }[]; favorites: string[]; profiles: Profile[];
 }
 export interface Battery { percent: number; charging: boolean; detail: string }
 export interface Device { connected: boolean; name: string; link: string; battery: Battery | null }

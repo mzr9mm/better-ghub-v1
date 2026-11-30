@@ -4,7 +4,8 @@
 //! `lights` renders, `monitor` follows the foreground app. Input never waits on lighting or on
 //! device configuration, which is what keeps the thumb wheel from stalling.
 use crate::actions::{self, Effectful, Runner};
-use crate::config::{self, Action, Config, LightMode, MouseCfg, Step, ThumbMode};
+use crate::config::{self, Action, Config, LightMode, Lighting, MouseCfg, Step, ThumbMode};
+use crate::eve;
 use crate::g915::{self, Battery, G915};
 use crate::hid;
 use crate::hidpp::{Channel, PpEvent};
@@ -79,10 +80,16 @@ pub struct Engine {
     kb_ready: AtomicBool,
     kb_apply: AtomicBool,
     kb_bright: AtomicBool,
+    /// Look at the keyboard's lighting state now instead of at the next round.
+    check_lights: AtomicBool,
     ms_apply: AtomicBool,
     rescan: AtomicBool,
     quit: AtomicBool,
     preview: Mutex<Option<Instant>>,
+    /// Gallery item being tried out, and when that began.
+    trying: Mutex<Option<(Lighting, Instant)>>,
+    /// What EVE's log said lately.
+    eve: Mutex<Vec<eve::Event>>,
     mr: Mutex<Mr>,
     /// Last thumb wheel movement, for the activity log.
     turn: Mutex<(Instant, i16)>,
@@ -131,10 +138,13 @@ impl Engine {
             kb_ready: AtomicBool::new(false),
             kb_apply: AtomicBool::new(false),
             kb_bright: AtomicBool::new(false),
+            check_lights: AtomicBool::new(false),
             ms_apply: AtomicBool::new(false),
             rescan: AtomicBool::new(true),
             quit: AtomicBool::new(false),
             preview: Mutex::new(None),
+            trying: Mutex::new(None),
+            eve: Mutex::new(vec![]),
             mr: Mutex::new(Mr::default()),
             turn: Mutex::new((Instant::now(), 0)),
             thumb_dir: Mutex::new((0, Instant::now(), 0)),
@@ -149,6 +159,8 @@ impl Engine {
         spawn("lights", Box::new(move || c.lights()));
         let c = e.clone();
         spawn("monitor", Box::new(move || c.monitor()));
+        let c = e.clone();
+        spawn("eve", Box::new(move || c.eve_log()));
         e
     }
 
@@ -230,6 +242,49 @@ impl Engine {
     }
 
     pub fn preview_off(&self) { *self.preview.lock().unwrap() = Some(Instant::now()); }
+
+    /// Shows a look without saving it. Ends by itself if the window never says so.
+    pub fn try_light(&self, l: Option<Lighting>) { *self.trying.lock().unwrap() = l.map(|l| (l, Instant::now())); }
+
+    /// Runs the event lights once, so they can be seen without undocking.
+    pub fn eve_demo(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            use eve::Kind::*;
+            for (kind, amount, wait) in [(Undock, 0.0, 1600), (Jump, 0.0, 2000), (Dealt, 120.0, 400), (Dealt, 90.0, 600), (Hit, 60.0, 500), (Hit, 160.0, 500), (Hit, 220.0, 700), (Hit, 240.0, 900), (Tackled, 0.0, 1800), (Drain, 80.0, 1500), (Repair, 300.0, 1500), (Warning, 0.0, 1600), (Mining, 0.0, 1600), (Bounty, 9000.0, 0)] {
+                let at = me.hook.now();
+                me.eve.lock().unwrap().push(eve::Event { kind, amount, at });
+                std::thread::sleep(Duration::from_millis(wait));
+            }
+        });
+    }
+
+    fn eve_log(self: Arc<Self>) {
+        let dir = system::documents().join("EVE").join("logs").join("Gamelogs");
+        let mut tail: Option<eve::Tail> = None;
+        let mut told = Instant::now();
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        while !self.quit.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(150));
+            let on = { let s = self.state(); let c = self.cfg.read().unwrap(); c.profile(&s.profile).banks[s.bank as usize].lighting.game.as_deref() == Some("eve") };
+            if !on { if tail.take().is_some() { self.eve.lock().unwrap().clear(); } continue; }
+            if tail.is_none() { self.log(if dir.is_dir() { "EVE: following the game log" } else { "EVE: no game log folder found" }); }
+            let got = tail.get_or_insert_with(Default::default).poll(&dir);
+            let now = self.hook.now();
+            let mut e = self.eve.lock().unwrap();
+            e.retain(|x| now - x.at < eve::LIFE);
+            for (kind, amount) in got { *counts.entry(format!("{kind:?}")).or_default() += 1; e.push(eve::Event { kind, amount, at: now }); }
+            let over = e.len().saturating_sub(600);
+            e.drain(..over);
+            drop(e);
+            if told.elapsed() > Duration::from_secs(30) && !counts.is_empty() {
+                told = Instant::now();
+                let mut v: Vec<_> = counts.drain().map(|(k, n)| format!("{k} {n}")).collect();
+                v.sort();
+                self.log(format!("EVE events: {}", v.join(", ")));
+            }
+        }
+    }
 
     /// `true` hands both devices back to their own memory and stops touching them.
     pub fn set_hands_off(&self, on: bool) {
@@ -458,6 +513,13 @@ impl Engine {
                     self.rescan.store(true, SeqCst);
                 }
             }
+            PpEvent::Foreign { dev, feat, func } => {
+                let Some(k) = self.keyboard().filter(|k| k.dev == dev) else { return };
+                if k.feature_of(feat) == Some(g915::F_RGB) {
+                    self.check_lights.store(true, SeqCst);
+                    self.log(format!("Another program sent the keyboard a lighting command (function {func})"));
+                }
+            }
             PpEvent::Report { dev, feat, func, data } => {
                 let Some(k) = self.keyboard().filter(|k| k.dev == dev) else { return };
                 match (k.feature_of(feat), func) {
@@ -534,6 +596,7 @@ impl Engine {
 
     fn on_mouse(&self, e: PpEvent, thumb: &mut f32, gesture: &mut Option<(Action, i32, i32, bool)>) {
         match e {
+            PpEvent::Foreign { .. } => {}
             PpEvent::Gone => self.rescan.store(true, SeqCst),
             PpEvent::Link { dev, up } => {
                 let Some(m) = self.mouse() else { if up { self.rescan.store(true, SeqCst); } return };
@@ -664,12 +727,13 @@ impl Engine {
     // ---- foreground app --------------------------------------------------------------------
 
     fn monitor(self: Arc<Self>) {
+        let own = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).unwrap_or_default();
         let mut last = String::new();
         let (mut candidate, mut since) = (String::new(), Instant::now());
         while !self.quit.load(SeqCst) {
             std::thread::sleep(Duration::from_millis(250));
             let Some(exe) = system::foreground_exe() else { continue };
-            if exe == "better-ghub.exe" { continue; }
+            if exe == own { continue; }
             // Alt+Tab and the taskbar bring Explorer forward for a moment: wait until focus settles.
             if exe != candidate { candidate = exe.clone(); since = Instant::now(); }
             if since.elapsed() < Duration::from_millis(600) { continue; }
@@ -694,17 +758,27 @@ impl Engine {
 
     // ---- lighting --------------------------------------------------------------------------
 
+    fn retake(&self, k: &G915, why: &str) {
+        let power = k.power();
+        let r = k.retake_lights();
+        self.log(format!("Lighting control lost ({why}), {}: power {power:?}, {:.0} s since any input, battery {}; taken back: {r:?}", if k.wired { "cable" } else { "Lightspeed" },
+            system::idle_secs(), self.state().keyboard.battery.map_or("?".into(), |b| format!("{}%", b.percent))));
+    }
+
     fn lights(self: Arc<Self>) {
         enum Anim { Crt, Glow, Fade }
         let t0 = Instant::now();
         let s0 = self.state();
-        let signature = lighting::from_keys(&lighting::preset("signature"));
         let mut phase = Phase::Awake;
         let mut anim: Option<(Anim, Instant, f32, Frame)> = None;
         let mut level = 1.0f32;
         let mut shown = lighting::black();
         let mut heal = Instant::now();
+        // The check also keeps the keyboard from falling asleep, which shows as a flash of its stored
+        // lighting when it wakes. After half an hour dark it may sleep, for the battery.
+        let mut off_at = Instant::now();
         let mut was_off = false;
+        let (mut first_idle, mut jumps) = (true, 0);
         let (mut idle, mut idle_at) = (0.0, Instant::now() - Duration::from_secs(9));
         let (mut frames, mut fps_at) = (0u32, Instant::now());
         let mut fails = 0u32;
@@ -722,15 +796,26 @@ impl Engine {
             }
             let s = self.state();
             let (l, sl) = { let c = self.cfg.read().unwrap(); (c.profile(&s.profile).banks[s.bank as usize].lighting.clone(), c.sleep.clone()) };
+            let trial = { let mut t = self.trying.lock().unwrap(); if t.as_ref().is_some_and(|x| x.1.elapsed().as_secs() > 12) { *t = None; } t.as_ref().map(|x| x.0.clone()) };
+            let l = trial.unwrap_or(l);
             if scene != (s.profile.clone(), s.bank) { scene = (s.profile.clone(), s.bank); scene_at = Some((tick, 0)); }
-            let base = match l.mode {
-                LightMode::Keys => lighting::from_keys(&l.keys),
-                LightMode::Effect => lighting::effect(l.effect, t0.elapsed().as_secs_f32(), l.speed, l.a, l.b, &self.hook.presses(), self.hook.now()),
-                LightMode::Onboard => signature.clone(),
-                LightMode::Off => lighting::black(),
-            };
+            let presses = self.hook.presses();
+            let now = self.hook.now();
+            let mut base = lighting::render(&l, t0.elapsed().as_secs_f32(), &presses, now);
+            let game = l.game.as_deref() == Some("eve") && !matches!(l.mode, LightMode::Off | LightMode::Onboard);
+            if game { base = eve::paint(base, &self.eve.lock().unwrap(), now, l.a); }
 
-            if idle_at.elapsed() > Duration::from_millis(150) { idle = system::idle_secs(); idle_at = Instant::now(); }
+            if idle_at.elapsed() > Duration::from_millis(150) {
+                let (read, passed) = (system::idle_secs(), idle_at.elapsed().as_secs_f32());
+                // Idling can only grow with the clock. Anything faster is a bad reading (or the PC slept).
+                if first_idle || read <= idle + passed + 2.0 { idle = read; jumps = 0; } else {
+                    jumps += 1;
+                    if jumps == 1 { self.log(format!("Idle time jumped from {idle:.1} to {read:.1} s; waiting to see if it holds")); }
+                    if jumps > 8 { idle = read; jumps = 0; }
+                }
+                first_idle = false;
+                idle_at = Instant::now();
+            }
             let preview = { let mut p = self.preview.lock().unwrap(); if p.is_some_and(|t| t.elapsed().as_secs_f32() > 2.2) { *p = None; } p.is_some() };
             let next = if preview || (sl.off_secs > 0 && idle >= sl.off_secs as f32) { Phase::Off } else if sl.dim_secs > 0 && idle >= sl.dim_secs as f32 { Phase::Dim } else { Phase::Awake };
             if next != phase {
@@ -740,6 +825,8 @@ impl Engine {
                     (Phase::Off, _) => { anim = Some((Anim::Glow, tick, 0.9, shown.clone())); level = 1.0; heal = tick - Duration::from_secs(60); }
                     _ => {}
                 }
+                if next == Phase::Off { off_at = tick; }
+                self.log(format!("Lights: {phase:?} to {next:?}, {idle:.0} s since any input"));
                 phase = next;
                 self.update(|s| s.phase = next);
             }
@@ -767,10 +854,21 @@ impl Engine {
 
             if let Some(k) = self.keyboard().filter(|_| !s.hands_off && self.kb_ready.load(SeqCst)) {
                 let own = l.mode == LightMode::Onboard && phase != Phase::Off && !dark && anim.is_none();
-                if heal.elapsed() > Duration::from_secs(30) {
-                    // Whatever the firmware did on its own (power saving, effect reset) is put right.
+                if self.check_lights.swap(false, SeqCst) || heal.elapsed() > Duration::from_secs(2) && (phase != Phase::Off || off_at.elapsed() < Duration::from_secs(1800)) {
+                    // Without software control the keyboard accepts colours and silently shows none of them.
+                    // Only what is wrong is put right: resetting the effect blanks the keys for a moment.
                     heal = Instant::now();
-                    if phase != Phase::Off { if k.power() != Ok(1) { self.log("Keyboard had lowered its LED power"); let _ = k.full_power(); } k.invalidate(); }
+                    {
+                        match k.owns_lights() {
+                            Ok(false) => self.retake(&k, "check"),
+                            Ok(true) => match k.power() {
+                                Ok(1) => {}
+                                Ok(m) => { self.log(format!("Keyboard had lowered its LED power (mode {m})")); let _ = k.full_power(); k.repaint(); }
+                                Err(e) => self.log(format!("Lighting check: {e}")),
+                            },
+                            Err(e) => self.log(format!("Lighting check: {e}")),
+                        }
+                    }
                 }
                 let r = if own { k.show_onboard().map(|_| 0) } else { k.show(&frame) };
                 match r {
@@ -786,8 +884,15 @@ impl Engine {
                             }
                         }
                     }
+                    Err(e) if G915::lost_control(&e) && fails < 5 => {
+                        fails += 1;
+                        self.retake(&k, "refused");
+                        std::thread::sleep(Duration::from_millis(50 * fails as u64));
+                    }
                     Err(e) => {
                         fails += 1;
+                        // Still refused: start over with the whole keyboard setup.
+                        if fails % 10 == 0 { self.log("Lighting: setting the keyboard up again"); self.kb_init.store(true, SeqCst); }
                         if fails == 1 || fails % 20 == 0 { self.log(format!("Lighting: {e}")); }
                         std::thread::sleep(Duration::from_millis(if fails < 3 { 50 } else { 500 }));
                     }
@@ -800,7 +905,8 @@ impl Engine {
                 fps_at = Instant::now();
                 if s.fps != f { self.update(|s| s.fps = f); }
             }
-            let moving = anim.is_some() || l.mode == LightMode::Effect || level != goal;
+            let pressed = l.overlay.is_some() && presses.last().is_some_and(|p| now - p.1 < lighting::PRESS_MEMORY);
+            let moving = anim.is_some() || l.mode == LightMode::Effect || pressed || game || level != goal;
             let budget = Duration::from_millis(if moving { 33 } else { 60 });
             std::thread::sleep(budget.saturating_sub(tick.elapsed()).max(Duration::from_millis(1)));
         }

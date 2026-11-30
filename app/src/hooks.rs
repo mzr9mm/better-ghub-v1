@@ -102,8 +102,9 @@ impl Hook {
     pub fn press_visual(&self, i: usize) {
         let now = self.now();
         let mut p = self.presses.lock().unwrap();
-        p.retain(|x| now - x.1 < 2.0);
-        if p.len() < 48 { p.push((i, now)); }
+        p.retain(|x| now - x.1 < crate::lighting::PRESS_MEMORY);
+        if p.len() >= 160 { p.remove(0); }
+        p.push((i, now));
     }
 
     fn record(&self, i: usize, down: bool) {

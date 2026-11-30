@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { X, Circle, Square, Play, Keyboard as KeyIcon } from 'lucide-react';
-import { codeToId, hex, invoke, keyName, unhex, type Action, type Boot, type Profile, type Rgb, type Step } from './api';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Circle, CircleDot, Keyboard as KeyIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
+import { codeToId, describe, hex, invoke, keyName, unhex, type Action, type Boot, type Profile, type Rgb, type Step } from './api';
 
 export function Toggle({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
     <label className={'row toggle' + (disabled ? ' off' : '')}>
       <span><b>{label}</b>{hint && <small>{hint}</small>}</span>
-      <input type="checkbox" role="switch" checked={value} disabled={disabled} onChange={e => onChange(e.target.checked)} />
+      <span className="sw"><input type="checkbox" role="switch" checked={value} disabled={disabled} onChange={e => onChange(e.target.checked)} /><em aria-hidden>{value ? 'On' : 'Off'}</em></span>
     </label>
   );
+}
+export function Card({ title, icon: I, note, children, className = '' }: { title?: string; icon?: LucideIcon; note?: string; children: ReactNode; className?: string }) {
+  return <section className={'card ' + className}>{title && <header>{I && <I size={18} />}<h2>{title}</h2>{note && <p>{note}</p>}</header>}{children}</section>;
 }
 export function Slider({ label, value, min, max, step = 1, unit = '', onChange, disabled }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; onChange: (v: number) => void; disabled?: boolean }) {
   return (
@@ -24,8 +27,8 @@ export function Select({ label, value, options, onChange }: { label: string; val
 export function Color({ label, value, onChange }: { label: string; value: Rgb; onChange: (c: Rgb) => void }) {
   return <label className="color"><input type="color" value={hex(value)} onChange={e => onChange(unhex(e.target.value))} /><b>{label}</b><code>{hex(value)}</code></label>;
 }
-export function Segments<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
-  return <div className="segments" role="radiogroup" aria-label={label}>{options.map(([v, n]) => <button key={v} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} onClick={() => onChange(v)}>{n}</button>)}</div>;
+export function Segments<T extends string>({ value, options, onChange, label, wide }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string; wide?: boolean }) {
+  return <div className={'segments' + (wide ? ' wide' : '')} role="radiogroup" aria-label={label}>{options.map(([v, n]) => <button key={v} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} onClick={() => onChange(v)}>{n}</button>)}</div>;
 }
 /** Two-step confirmation without a modal. */
 export function Confirm({ children, ask, onYes, className = 'btn', disabled }: { children: ReactNode; ask: string; onYes: () => void; className?: string; disabled?: boolean }) {
@@ -153,11 +156,22 @@ export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: 
       {a.type === 'bank' && <select aria-label="Bank" value={a.bank} onChange={e => onChange({ ...a, bank: +e.target.value })}>{[0, 1, 2].map(b => <option key={b} value={b}>M{b + 1}</option>)}</select>}
       {a.type === 'dpiCycle' && <DpiList steps={a.steps} onChange={steps => onChange({ ...a, steps })} />}
       {a.type === 'dpiShift' && <Slider label="While held" unit=" DPI" min={200} max={4000} step={50} value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} />}
-      {a.type === 'gesture' && (['tap', 'up', 'down', 'left', 'right'] as const).map(d => (
-        <div className="sub" key={d}><b>{d === 'tap' ? 'Press' : 'Hold and move ' + d}</b><ActionEditor nested kind="gesture" boot={boot} profiles={profiles} value={a[d]} onChange={v => onChange({ ...a, [d]: v })} /></div>
-      ))}
+      {a.type === 'gesture' && <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} />}
       {!nested && !['default', 'disabled', 'gesture'].includes(a.type) && <TestButton a={a} />}
     </div>
+  );
+}
+const DIRS: ['up' | 'down' | 'left' | 'right' | 'tap', string, LucideIcon][] = [['up', 'Up', ArrowUp], ['down', 'Down', ArrowDown], ['left', 'Left', ArrowLeft], ['right', 'Right', ArrowRight], ['tap', 'Click', CircleDot]];
+function GestureEditor({ a, onChange, boot, profiles }: { a: Extract<Action, { type: 'gesture' }>; onChange: (a: Action) => void; boot: Boot; profiles: Profile[] }) {
+  const [dir, set] = useState<(typeof DIRS)[number][0]>('up');
+  return (
+    <>
+      <div className="dirs" role="radiogroup" aria-label="Direction">
+        {DIRS.map(([d, n, I]) => <button key={d} role="radio" aria-checked={d === dir} className={d === dir ? 'on' : ''} onClick={() => set(d)}><I size={17} /><span>{n}<small>{describe(a[d], profiles)}</small></span>{d === dir && <Check size={15} />}</button>)}
+      </div>
+      <p className="hint">{dir === 'tap' ? 'Pressing the button without moving.' : `Holding the button and moving the mouse ${dir}.`}</p>
+      <ActionEditor key={dir} nested kind="gesture" boot={boot} profiles={profiles} value={a[dir]} onChange={v => onChange({ ...a, [dir]: v })} />
+    </>
   );
 }
 function DpiList({ steps, onChange }: { steps: number[]; onChange: (s: number[]) => void }) {

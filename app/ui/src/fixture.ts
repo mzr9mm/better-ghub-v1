@@ -13,6 +13,7 @@ const slot = (i: number) => ({ index: i, enabled: true, valid: true, gkeys: [{ m
 export async function invoke(cmd: string, a: any = {}): Promise<unknown> {
   switch (cmd) {
     case "frame": return undefined;
+    case 'loop_frames': return ((await import('./loops.json')).default as any)[a.lighting.overlay ?? a.lighting.effect];
     case 'boot': return { ...d, state: st };
     case 'get_config': return d.config;
     case 'set_bank': st.bank = a.bank; emit('state', { ...st }); return;

@@ -91,6 +91,25 @@ impl G915 {
         self.invalidate();
     }
 
+    /// Puts lighting back under our control without touching keys or profiles.
+    pub fn retake_lights(&self) -> Result<(), PpError> {
+        self.call(F_RGB, 5, &[1, 3, 5])?;
+        self.full_power()?;
+        self.invalidate();
+        Ok(())
+    }
+
+    /// Whether the firmware still lets us drive the LEDs.
+    pub fn owns_lights(&self) -> Result<bool, PpError> {
+        self.call(F_RGB, 5, &[0]).map(|r| r[1] & 1 == 1)
+    }
+
+    /// The firmware refused lighting because it no longer considers us in control.
+    pub fn lost_control(e: &PpError) -> bool { matches!(e, PpError::Device(5)) }
+
+    /// Sends every colour again on the next frame, without the effect reset that blanks the keys.
+    pub fn repaint(&self) { self.led.lock().unwrap().1.fill(None); }
+
     pub fn invalidate(&self) {
         let mut l = self.led.lock().unwrap();
         l.0 = Showing::Unknown;
@@ -145,12 +164,13 @@ impl G915 {
         p[12] = 1; // volatile: never written to flash
         let mut r = self.call(F_RGB, 1, &p);
         for _ in 0..5 {
-            if !matches!(r, Err(PpError::Device(5 | 8)) | Err(PpError::Timeout)) { break; }
+            if !matches!(r, Err(PpError::Device(8)) | Err(PpError::Timeout)) { break; }
             self.refused.fetch_add(1, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(25));
             r = self.call(F_RGB, 1, &p);
         }
-        r.map(|_| ()).map_err(|e| PpError::Io(format!("effect {effect} on zone {cluster}: {e}")))
+        // 5 is kept as it is: it means software control was lost, and the engine takes it back.
+        r.map(|_| ()).map_err(|e| if Self::lost_control(&e) { e } else { PpError::Io(format!("effect {effect} on zone {cluster}: {e}")) })
     }
 
     /// Plays the keyboard's own stored lighting (effect 6 of the key cluster is the custom map).

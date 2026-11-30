@@ -26,9 +26,31 @@ pub fn foreground_exe() -> Option<String> {
     let h = unsafe { GetForegroundWindow() };
     if h.0.is_null() { None } else { exe_of(h) }
 }
+/// Milliseconds from an input to now. The input's time can be a few ms ahead of the coarser system
+/// clock; taken as unsigned that reads as 49 days of idling, which switched the lights off mid-typing.
+fn since(now: u32, input: u32) -> u32 { (now.wrapping_sub(input) as i32).max(0) as u32 }
+/// How often the input time was ahead of the clock, and by how much at most, over `secs`.
+pub fn idle_race(secs: f32) -> (u32, u32, u32, u32) {
+    let t = std::time::Instant::now();
+    let (mut n, mut ahead, mut most, mut inputs, mut last) = (0, 0, 0, 0, 0);
+    while t.elapsed().as_secs_f32() < secs {
+        let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let d = unsafe { let _ = GetLastInputInfo(&mut i); GetTickCount().wrapping_sub(i.dwTime) as i32 };
+        n += 1;
+        if i.dwTime != last { inputs += 1; last = i.dwTime; }
+        if d < 0 { ahead += 1; most = most.max(-d as u32); }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    (n, inputs, ahead, most)
+}
 pub fn idle_secs() -> f32 {
     let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    unsafe { if GetLastInputInfo(&mut i).as_bool() { GetTickCount().wrapping_sub(i.dwTime) as f32 / 1000.0 } else { 0.0 } }
+    unsafe { if GetLastInputInfo(&mut i).as_bool() { since(GetTickCount(), i.dwTime) as f32 / 1000.0 } else { 0.0 } }
+}
+/// The real Documents folder, wherever it was moved to.
+pub fn documents() -> std::path::PathBuf {
+    use windows::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None) }.ok().and_then(|p| unsafe { p.to_string() }.ok()).unwrap_or_default().into()
 }
 pub fn window_exes() -> Vec<String> {
     unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
@@ -96,5 +118,15 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let v: Vec<u16> = format!("\"{}\" --hidden", exe.display()).encode_utf16().chain(std::iter::once(0)).collect();
         RegSetKeyValueW(HKEY_CURRENT_USER, RUN, NAME, REG_SZ.0, Some(v.as_ptr() as *const _), (v.len() * 2) as u32).ok().map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn input_ahead_of_the_clock_is_not_idling() {
+        assert_eq!(super::since(1000, 1009), 0);
+        assert_eq!(super::since(5000, 2000), 3000);
+        assert_eq!(super::since(500, u32::MAX - 499), 1000);
     }
 }

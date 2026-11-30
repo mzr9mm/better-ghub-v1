@@ -41,12 +41,17 @@ pub enum PpEvent {
     Report { dev: u8, feat: u8, func: u8, data: Payload },
     /// Receiver says a paired device came up or went down.
     Link { dev: u8, up: bool },
+    /// Answer to a command some other program sent.
+    Foreign { dev: u8, feat: u8, func: u8 },
     /// Interface unplugged.
     Gone,
 }
 
 /// Set BGHUB_TRACE=1 to print raw traffic.
 static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("BGHUB_TRACE").is_some());
+
+/// We label our commands 0x8 to 0xE; 0 marks events. Anything else was sent by another program.
+fn foreign(fnsw: u8) -> bool { matches!(fnsw & 0x0F, 1..=7 | 0x0F) }
 
 struct Pending {
     dev: u8,
@@ -83,6 +88,8 @@ impl Core {
                 self.complete(dev, fnsw, data[0], Err(PpError::Device(data[1])));
             } else if fnsw & 0x0F == 0 {
                 (self.sink)(PpEvent::Report { dev, feat, func: fnsw >> 4, data });
+            } else if foreign(fnsw) {
+                (self.sink)(PpEvent::Foreign { dev, feat, func: fnsw >> 4 });
             } else {
                 self.complete(dev, feat, fnsw, Ok(data));
             }
@@ -227,5 +234,22 @@ impl Drop for Channel {
         if let Some(s) = &self.short {
             s.request_stop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_other_programs_are_foreign() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let core = Core { pending: Mutex::new(None), alive: AtomicBool::new(true), sink: Box::new(move |e| { let _ = tx.send(e); }) };
+        let report = |fnsw: u8| { let mut r = [0u8; 20]; r[..4].copy_from_slice(&[0x11, 1, 0x0A, fnsw]); r };
+        for sw in 0x8..=0xEu8 { core.dispatch(&report(0x80 | sw)); }
+        assert!(rx.try_recv().is_err(), "our own late replies are not foreign");
+        core.dispatch(&report(0x8F));
+        assert!(matches!(rx.try_recv(), Ok(PpEvent::Foreign { dev: 1, feat: 0x0A, func: 8 })));
+        core.dispatch(&report(0x10));
+        assert!(matches!(rx.try_recv(), Ok(PpEvent::Report { func: 1, .. })));
     }
 }

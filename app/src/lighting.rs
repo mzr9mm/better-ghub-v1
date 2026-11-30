@@ -8,7 +8,7 @@ pub type Frame = Vec<Rgb>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Effect { Aurora, Plasma, Rain, Ember, Starlight, Breathing, Scanner, Wave, Cycle, Ripple, Reactive }
+pub enum Effect { Aurora, Plasma, Rain, Ember, Starlight, Breathing, Scanner, Wave, Cycle, Ripple, Reactive, Nebula, Shockwave, Water, Lightning, Fireworks, Gravity, Heat, Comet, Energy }
 
 /// A key press seen by the keyboard hook: key index and the time in seconds.
 pub type Press = (usize, f32);
@@ -44,9 +44,74 @@ pub fn from_keys(m: &BTreeMap<String, Rgb>) -> Frame {
     KEYS.iter().map(|k| m.get(k.id).copied().unwrap_or([0; 3])).collect()
 }
 
+/// How long key presses are remembered for the effects that look back.
+pub const PRESS_MEMORY: f32 = 20.0;
+
+impl Effect {
+    /// Answers to key presses, so it can also be laid over another picture.
+    pub fn interactive(self) -> bool {
+        use Effect::*;
+        matches!(self, Ripple | Reactive | Shockwave | Water | Lightning | Fireworks | Gravity | Heat | Comet | Energy)
+    }
+}
+
+fn center(i: usize) -> (f32, f32) { let k = &KEYS[i]; (k.x + k.w / 2.0, k.y + k.h / 2.0) }
+/// A key and its mirror images behind the four edges, which is what makes waves bounce.
+fn images(i: usize) -> [(f32, f32, f32); 5] {
+    let (x, y) = center(i);
+    [(x, y, 1.0), (-x, y, 0.6), (48.0 - x, y, 0.6), (x, 1.6 - y, 0.6), (x, 14.4 - y, 0.6)]
+}
+pub fn screen(a: Rgb, b: Rgb) -> Rgb { std::array::from_fn(|i| 255 - ((255 - a[i] as u16) * (255 - b[i] as u16) / 255) as u8) }
+
+/// The whole picture: colours or animation, with the key-press layer on top.
+pub fn render(l: &crate::config::Lighting, t: f32, presses: &[Press], now: f32) -> Frame {
+    use crate::config::LightMode;
+    let base = match l.mode {
+        LightMode::Keys => from_keys(&l.keys),
+        LightMode::Effect => effect(l.effect, t, l.speed, l.a, l.b, presses, now),
+        LightMode::Onboard => from_keys(&preset("signature")),
+        LightMode::Off => return black(),
+    };
+    match l.overlay.filter(|o| o.interactive()) {
+        Some(o) if l.mode != LightMode::Onboard => {
+            let top = effect(o, t, l.speed, l.a, [0; 3], presses, now);
+            base.into_iter().zip(top).map(|(a, b)| screen(scale(a, 1.0 - b.iter().max().map_or(0.0, |m| *m as f32 / 255.0) * 0.55), b)).collect()
+        }
+        _ => base,
+    }
+}
+
+/// A four second loop with pretend typing, for the gallery: 40 frames of 3 bytes per key.
+pub fn loop_frames(l: &crate::config::Lighting) -> Vec<u8> {
+    const TYPED: [(&str, f32); 14] = [("f", 0.2), ("j", 0.45), ("e", 0.8), ("k", 1.0), ("kp5", 1.4), ("a", 1.7), ("s", 1.85), ("d", 2.0), ("f5", 2.4), ("l", 2.6), ("o", 2.75), ("v", 3.1), ("home", 3.4), ("q", 3.7)];
+    let key = |id: &str| KEYS.iter().position(|k| k.id == id).unwrap_or(0);
+    let presses: Vec<Press> = [-4.0f32, 0.0].iter().flat_map(|o| TYPED.iter().map(move |(id, at)| (key(id), at + o))).collect();
+    (0..40).flat_map(|n| { let now = n as f32 * 0.1; let seen: Vec<Press> = presses.iter().copied().filter(|p| p.1 <= now).collect(); render(l, 20.0 + now, &seen, now).concat() }).collect()
+}
+
 pub fn effect(e: Effect, t: f32, speed: u8, a: Rgb, b: Rgb, presses: &[Press], now: f32) -> Frame {
     let t = t * (0.25 + speed as f32 / 100.0 * 2.75);
     let life = 1.6 - speed as f32 / 100.0 * 1.1;
+    // About 9 keys a second fills the board.
+    let charge = (presses.iter().map(|p| now - p.1).filter(|g| (0.0..4.0).contains(g)).map(|g| 1.0 - g / 4.0).sum::<f32>() / 18.0).min(1.0);
+    let stars: Vec<(f32, f32)> = if e != Effect::Gravity { vec![] } else {
+        (0..34u32).map(|s| {
+            let (mut x, mut y) = ((hash(s * 13 + 5) * 24.0 + t * (0.5 + hash(s) * 0.9)).rem_euclid(24.0), 0.8 + hash(s * 7 + 3) * 5.8 + (t * 0.7 + s as f32).sin() * 0.4);
+            for &(p, at) in presses {
+                let age = now - at;
+                if !(0.0..2.6).contains(&age) { continue; }
+                let (wx, wy) = center(p);
+                let d = ((x - wx).powi(2) + (y - wy).powi(2)).sqrt();
+                // Falls in on a spiral, then is let go.
+                let pull = (age / 2.6 * std::f32::consts::PI).sin() * (1.0 - d / 10.0).clamp(0.0, 1.0) * 0.92;
+                let spin = pull * 1.6;
+                let (ox, oy) = ((x - wx) * (1.0 - pull), (y - wy) * (1.0 - pull));
+                x = wx + ox * spin.cos() - oy * spin.sin();
+                y = wy + ox * spin.sin() + oy * spin.cos();
+            }
+            (x, y)
+        }).collect()
+    };
     KEYS.iter()
         .enumerate()
         .map(|(i, k)| {
@@ -95,6 +160,134 @@ pub fn effect(e: Effect, t: f32, speed: u8, a: Rgb, b: Rgb, presses: &[Press], n
                         v = v.max(ring * (1.0 - age / life));
                     }
                     mix(scale(b, 0.18), a, v)
+                }
+                Effect::Nebula => {
+                    let cloud = (nx * 3.1 + t * 0.35).sin() * (ny * 2.3 - t * 0.22).cos() + ((nx * 5.3 - ny * 3.7) + t * 0.5).sin() * 0.6;
+                    let star = ((t * 1.3 + hash(k.led as u32 + 31) * 6.283).sin() * 0.5 + 0.5).powi(14) * hash(k.led as u32 + 77);
+                    mix(scale(mix(a, b, cloud * 0.4 + 0.5), 0.10 + 0.34 * (cloud * 0.5 + 0.5).clamp(0.0, 1.0)), [225, 235, 255], star)
+                }
+                Effect::Shockwave => {
+                    // Rings bounce once off every edge; where two meet they add up and turn towards white.
+                    let (mut v, mut n) = (0.0f32, 0);
+                    for &(p, at) in presses {
+                        let age = now - at;
+                        if !(0.0..1.8).contains(&age) { continue; }
+                        for (sx, sy, loss) in images(p) {
+                            let d = ((cx - sx).powi(2) + (cy - sy).powi(2)).sqrt();
+                            let ring = (1.0 - (d - age * (9.0 + speed as f32 * 0.12)).abs() / 1.15).clamp(0.0, 1.0) * (1.0 - age / 1.8) * loss;
+                            if ring > 0.05 { n += 1; }
+                            v += ring;
+                        }
+                    }
+                    mix(mix(scale(b, 0.14), a, v), [255; 3], if n > 1 { (v - 0.75) * 0.9 } else { 0.0 })
+                }
+                Effect::Water => {
+                    let mut h = ((nx * 5.0 + t * 0.6).sin() + (ny * 4.0 - t * 0.5).sin()) * 0.08;
+                    for &(p, at) in presses {
+                        let age = now - at;
+                        if !(0.0..2.4).contains(&age) { continue; }
+                        for (sx, sy, loss) in images(p) {
+                            let d = ((cx - sx).powi(2) + (cy - sy).powi(2)).sqrt();
+                            let front = age * (5.0 + speed as f32 * 0.08);
+                            if d > front { continue; }
+                            h += ((front - d) * 2.1).sin() * (-(front - d) * 0.45).exp() * (1.0 - age / 2.4) * loss;
+                        }
+                    }
+                    let c = mix(scale(b, 0.35), a, (h + 0.35) * 0.8);
+                    mix(c, [235, 250, 255], (h - 0.55) * 1.1)
+                }
+                Effect::Lightning => {
+                    let mut v = 0.0f32;
+                    let mut before: Option<usize> = None;
+                    for (j, &(p, at)) in presses.iter().enumerate() {
+                        let age = now - at;
+                        if !(0.0..0.55).contains(&age) { continue; }
+                        let fade = 1.0 - age / 0.55;
+                        let (x0, y0) = center(p);
+                        if p == i { v = v.max(fade); }
+                        // To the key before it, or somewhere far off when it stands alone.
+                        let h = hash((at * 97.0) as u32);
+                        let (x1, y1) = match before { Some(q) => center(q), None => (if x0 < 12.0 { x0 + 4.0 + 6.0 * h } else { x0 - 4.0 - 6.0 * h }, 1.0 + 5.2 * hash((at * 53.0) as u32)) };
+                        before = Some(p);
+                        let (dx, dy) = (x1 - x0, y1 - y0);
+                        let len2 = (dx * dx + dy * dy).max(0.01);
+                        let u = ((cx - x0) * dx + (cy - y0) * dy) / len2;
+                        if !(0.0..=1.0).contains(&u) { continue; }
+                        let step = (now * 18.0) as u32;
+                        let jag = (hash((u * 7.0) as u32 * 31 + step * 17 + j as u32) - 0.5) * 1.7;
+                        let off = ((cx - x0) * dy - (cy - y0) * dx) / len2.sqrt();
+                        v = v.max((1.0 - (off - jag).abs() / 0.75).clamp(0.0, 1.0) * fade);
+                    }
+                    mix(mix(scale(b, 0.10), a, v * 1.4), [255; 3], (v - 0.6) * 1.8)
+                }
+                Effect::Fireworks => {
+                    let mut c = scale(b, 0.06);
+                    for &(p, at) in presses {
+                        let age = now - at;
+                        if !(0.0..1.7).contains(&age) { continue; }
+                        let (x0, y0) = center(p);
+                        let top = 1.2 + hash((at * 71.0) as u32) * 1.2;
+                        let seed = (at * 211.0) as u32;
+                        let tint = hue(hash(seed));
+                        if age < 0.3 {
+                            let y = y0 + (top - y0) * smooth(age / 0.3);
+                            c = screen(c, scale([255, 220, 150], (1.0 - (cx - x0).abs() / 0.7 - (cy - y).abs() / 0.9).clamp(0.0, 1.0)));
+                        } else {
+                            let e = age - 0.3;
+                            for s in 0..12u32 {
+                                let ang = s as f32 / 12.0 * 6.283 + hash(seed + s) * 0.4;
+                                let r = (1.0 - (-e * 2.6).exp()) * (2.6 + hash(seed + s + 40) * 1.6);
+                                let (px, py) = (x0 + ang.cos() * r, top + ang.sin() * r * 0.75 + e * e * 1.5);
+                                let d = (cx - px).powi(2) + (cy - py).powi(2);
+                                c = screen(c, scale(mix(tint, a, 0.25), (1.0 - d / 0.9).clamp(0.0, 1.0) * (1.0 - e / 1.4)));
+                            }
+                        }
+                    }
+                    c
+                }
+                Effect::Gravity => {
+                    let mut v = 0.0f32;
+                    for &(x, y) in &stars { v += (1.0 - ((cx - x).powi(2) + (cy - y).powi(2)) / 0.75).clamp(0.0, 1.0); }
+                    mix(mix(scale(b, 0.12), a, v * 0.8), [255; 3], (v - 1.2) * 0.5)
+                }
+                Effect::Heat => {
+                    let mut h = 0.0f32;
+                    for &(p, at) in presses {
+                        let age = now - at;
+                        if !(0.0..PRESS_MEMORY).contains(&age) { continue; }
+                        let (x, y) = center(p);
+                        let d2 = (cx - x).powi(2) + (cy - y).powi(2);
+                        if d2 > 9.0 { continue; }
+                        // Soaks outwards as it cools.
+                        let wide = 0.5 + age * 0.22;
+                        h += (-d2 / (2.0 * wide)).exp() * (-age / (4.5 - speed as f32 * 0.03)).exp() * (1.0 - age / PRESS_MEMORY) * 0.55;
+                    }
+                    let h = h.min(1.0);
+                    if h > 0.66 { mix([255, 120, 0], [255, 250, 210], (h - 0.66) * 2.9) } else if h > 0.33 { mix([200, 0, 30], [255, 120, 0], (h - 0.33) * 3.0) } else { mix(scale(b, 0.16), [200, 0, 30], h * 3.0) }
+                }
+                Effect::Comet => {
+                    // Flies from key to key; the tail is where it was a moment ago.
+                    let mut v = 0.0f32;
+                    let tail = 0.9 - speed as f32 * 0.005;
+                    for s in 0..10 {
+                        let when = now - s as f32 / 10.0 * tail;
+                        let Some(j) = presses.iter().rposition(|p| p.1 <= when) else { continue };
+                        if when - presses[j].1 > 2.5 { continue; }
+                        let (x1, y1) = center(presses[j].0);
+                        let (x0, y0) = if j > 0 { center(presses[j - 1].0) } else { (x1, y1) };
+                        let u = smooth(((when - presses[j].1) / 0.16).min(1.0));
+                        let (x, y) = (x0 + (x1 - x0) * u, y0 + (y1 - y0) * u);
+                        let rest = (1.0 - (now - presses[j].1) / 2.5).clamp(0.0, 1.0);
+                        v = v.max((1.0 - ((cx - x).powi(2) + (cy - y).powi(2)) / 1.5).clamp(0.0, 1.0) * (1.0 - s as f32 / 10.0) * rest);
+                    }
+                    mix(mix(scale(b, 0.12), a, v * 1.5), [255; 3], (v - 0.7) * 2.2)
+                }
+                Effect::Energy => {
+                    let fill = charge * 13.0;
+                    let edge = (cx - 12.0).abs() + (t * 4.0 + cy * 1.4).sin() * 0.7 * charge;
+                    let v = if charge > 0.0 { ((fill - edge) / 2.0 + 0.5).clamp(0.0, 1.0) } else { 0.0 };
+                    let c = mix(a, [255; 3], (charge - 0.75) * 2.0 * ((t * 9.0 + cx * 1.1).sin() * 0.5 + 0.5));
+                    mix(scale(b, 0.14), c, v * (0.55 + 0.45 * charge))
                 }
                 Effect::Reactive => {
                     let v = presses.iter().filter(|p| p.0 == i).map(|p| 1.0 - (now - p.1) / life).fold(0.0f32, f32::max);
@@ -154,6 +347,10 @@ pub const PRESETS: &[(&str, &str)] = &[
     ("matrix", "Phosphor"),
     ("studio", "Studio"),
     ("fps", "Shooter"),
+    ("deepspace", "Deep space"),
+    ("aurorakeys", "Northern lights"),
+    ("sunset", "Sunset"),
+    ("mint", "Mint"),
 ];
 
 pub fn preset(id: &str) -> BTreeMap<String, Rgb> {
@@ -213,6 +410,17 @@ pub fn preset(id: &str) -> BTreeMap<String, Rgb> {
                     _ if k.group == Group::G => [255, 0, 120],
                     _ => [20, 10, 34],
                 },
+                "deepspace" => match k.id {
+                    "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" => [0, 190, 255],
+                    "f9" | "f10" | "f11" | "f12" | "esc" => [255, 150, 30],
+                    "space" | "lshift" | "lctrl" | "lalt" => [90, 130, 255],
+                    "q" | "w" | "s" | "d" | "a" => [130, 90, 255],
+                    _ if k.group == Group::G || k.group == Group::Logo => [0, 190, 255],
+                    _ => [8, 14, 44],
+                },
+                "aurorakeys" => mix(mix([0, 255, 150], [0, 150, 255], (k.x * 0.35 - k.y * 0.5).sin() * 0.5 + 0.5), [150, 40, 255], ((k.x * 0.4).sin() * 0.5 + 0.5) * (k.y / 7.0)),
+                "sunset" => { let t = (k.y / 6.4).clamp(0.0, 1.0); if t < 0.5 { mix([255, 190, 60], [255, 70, 70], t * 2.0) } else { mix([255, 70, 70], [90, 20, 110], t * 2.0 - 1.0) } }
+                "mint" => match k.group { Group::Alpha => [170, 255, 215], Group::Mod | Group::Fn => [0, 200, 140], _ => [10, 110, 90] },
                 _ => [0, 200, 255],
             };
             (k.id.to_string(), c)
@@ -291,6 +499,27 @@ mod tests {
         assert!(f(0.6)[at("l")][0] > 60, "reaches L five keys away");
         assert!(f(0.6)[at("f")][0] < 20, "has left the key");
         assert!(f(3.0).iter().all(|c| c[0] < 20), "ends");
+    }
+    #[test]
+    fn interactive_effects_answer_a_press_and_calm_down() {
+        use Effect::*;
+        let at = KEYS.iter().position(|k| k.id == "g").unwrap();
+        let sum = |f: &Frame| f.iter().map(|c| c.iter().map(|v| *v as u32).sum::<u32>()).sum::<u32>();
+        let f = |e, p: &[Press], now| effect(e, 5.0, 45, [0, 200, 255], [30, 0, 60], p, now);
+        for e in [Ripple, Reactive, Shockwave, Water, Lightning, Fireworks, Heat, Comet, Energy, Gravity] {
+            let calm = f(e, &[], 10.0);
+            assert!([0.1f32, 0.5, 1.0].iter().any(|d| f(e, &[(at, 9.0)], 9.0 + d) != calm), "{e:?} ignores a press");
+            assert!(f(e, &[(at, 9.8)], 9.75 + PRESS_MEMORY) == calm, "{e:?} never ends");
+            let busy: Vec<Press> = (0..160).map(|n| (n % KEYS.len(), 10.0 - (160 - n) as f32 * 0.05)).collect();
+            assert!(sum(&f(e, &busy, 10.0)) > 0);
+        }
+    }
+    #[test]
+    fn overlay_leaves_the_picture_alone_until_a_key_is_pressed() {
+        let l = crate::config::Lighting { overlay: Some(Effect::Shockwave), ..Default::default() };
+        assert_eq!(render(&l, 1.0, &[], 1.0), from_keys(&l.keys));
+        assert!(render(&l, 1.0, &[(30, 0.95)], 1.0) != from_keys(&l.keys));
+        assert_eq!(loop_frames(&l).len(), 40 * KEYS.len() * 3);
     }
     #[test]
     fn crt_ends_black_and_glow_ends_full() {

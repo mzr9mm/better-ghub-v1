@@ -63,10 +63,14 @@ pub struct Lighting {
     pub speed: u8,
     pub a: Rgb,
     pub b: Rgb,
+    /// Key-press effect laid over the picture.
+    pub overlay: Option<Effect>,
+    /// Game whose events are shown on top: "eve".
+    pub game: Option<String>,
 }
 impl Default for Lighting {
     fn default() -> Self {
-        Self { mode: LightMode::Keys, keys: lighting::preset("signature"), effect: Effect::Aurora, speed: 45, a: [0, 200, 255], b: [255, 60, 40] }
+        Self { mode: LightMode::Keys, keys: lighting::preset("signature"), effect: Effect::Aurora, speed: 45, a: [0, 200, 255], b: [255, 60, 40], overlay: None, game: None }
     }
 }
 
@@ -170,6 +174,8 @@ impl Default for Sleep {
 pub struct Preset {
     pub name: String,
     pub keys: BTreeMap<String, Rgb>,
+    /// Everything, for presets saved since v1.1; older ones hold colours only.
+    pub lighting: Option<Lighting>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,6 +188,8 @@ pub struct Config {
     pub brightness: u8,
     pub sleep: Sleep,
     pub presets: Vec<Preset>,
+    /// Gallery items starred by the owner.
+    pub favorites: Vec<String>,
     /// The first profile is the default one and always exists.
     pub profiles: Vec<Profile>,
 }
@@ -193,7 +201,7 @@ impl Default for Config {
         p.banks[0].gkeys = [keys(&["lctrl", "lshift", "esc"]), Action::Default, keys(&["f3"]), keys(&["f4"]), keys(&["f5"])];
         p.banks[1].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Aurora, ..Default::default() };
         p.banks[2].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Ripple, a: [255, 255, 255], b: [0, 110, 255], ..Default::default() };
-        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], profiles: vec![p] }
+        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p] }
     }
 }
 
@@ -212,6 +220,23 @@ impl Config {
     }
     pub fn for_exe(&self, exe: &str) -> Option<&Profile> {
         self.profiles.iter().skip(1).find(|p| p.apps.iter().any(|a| a.eq_ignore_ascii_case(exe)))
+    }
+    /// EVE Online: a copy of the first profile that sends no input at all, only light.
+    pub fn add_eve(&mut self) -> bool {
+        if self.profiles.iter().any(|p| p.id == "eve") { return false; }
+        let mut p = self.profiles[0].clone();
+        p.id = "eve".into();
+        p.name = "EVE Online".into();
+        p.apps = vec!["exefile.exe".into()];
+        p.disabled_keys.clear();
+        for b in p.mouse.buttons.values_mut() { *b = Action::Default; }
+        p.mouse.thumb = ThumbMode::Native;
+        for q in &mut self.profiles { q.apps.retain(|a| !a.eq_ignore_ascii_case("exefile.exe")); }
+        let look = |a, b, speed| Lighting { mode: LightMode::Effect, effect: Effect::Nebula, a, b, speed, game: Some("eve".into()), keys: lighting::preset("deepspace"), overlay: None };
+        let looks = [look([0, 150, 255], [90, 30, 200], 25), look([255, 50, 20], [110, 0, 60], 40), look([0, 220, 170], [200, 130, 20], 20)];
+        for (b, l) in p.banks.iter_mut().zip(looks) { *b = Bank { lighting: l, ..Default::default() }; }
+        self.profiles.push(p);
+        true
     }
     pub fn sanitize(mut self) -> Self {
         if self.profiles.is_empty() {
@@ -274,6 +299,16 @@ mod tests {
         p.banks[0].remaps.insert("lwin".into(), Action::Keys { keys: vec!["a".into()] });
         p.disabled_keys = vec!["lwin".into()];
         for b in 0..3 { assert_eq!(p.key_actions(b)["lwin"], Action::Disabled); }
+    }
+    #[test]
+    fn eve_profile_sends_no_input() {
+        let mut c = Config::default();
+        assert!(c.add_eve());
+        assert!(!c.add_eve());
+        let p = c.for_exe("ExeFile.exe").unwrap();
+        assert!(p.banks.iter().all(|b| b.remaps.is_empty() && b.gkeys.iter().all(|g| *g == Action::Default) && b.lighting.game.as_deref() == Some("eve")));
+        assert!(p.mouse.buttons.values().all(|a| *a == Action::Default) && p.mouse.thumb == ThumbMode::Native && p.disabled_keys.is_empty());
+        assert_eq!(c.profiles[0].banks, Config::default().profiles[0].banks);
     }
     #[test]
     fn missing_fields_fall_back() {

@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod config;
 pub mod engine;
+pub mod eve;
 pub mod g915;
 pub mod hid;
 pub mod hidpp;
