@@ -25,7 +25,7 @@ Saved 2026-11-30. On hold until v1 has had real-world use. Linux and macOS may f
 ## Trust
 
 - Code signing; unsigned builds will probably trigger SmartScreen and antivirus.
-- Public source, with a license chosen first (none yet).
+- Public source: MIT, public since 2026-12-01.
 - New name ("G HUB" is Logitech's). Keep "works with Logitech devices, unofficial".
 - Warn that some anti-cheats may not allow macros.
 
@@ -37,4 +37,4 @@ Saved 2026-11-30. On hold until v1 has had real-world use. Linux and macOS may f
 4. A model counts as "tested" only after an owner completes a guided check.
 
 Not chosen: web-only version. A WebHID page can do settings and onboard profiles, but not macros, gestures, remaps, per-app profiles or background lighting.
-- Replace `app/ui/src/assets` (made from Logitech's product photos) with an own photo or drawing; it is in the app for personal use only.
+- Keyboard picture: replaced by a drawing on 2026-12-01.

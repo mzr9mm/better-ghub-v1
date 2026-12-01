@@ -59,7 +59,8 @@ main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: minma
 .facts.bare { border: 0; padding: 0; margin: 0 0 4px; }
 
 /* keyboard drawing */
-.kb { width: 100%; display: block; touch-action: none; border-radius: 8px; filter: drop-shadow(0 8px 14px rgb(0 0 0 / .28)); } .mouse text { font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+.kb { width: 100%; display: block; touch-action: none; border-radius: 8px; filter: drop-shadow(0 8px 14px rgb(0 0 0 / .28)); } .kb text, .mouse text { font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+.kb text { pointer-events: none; }
 .khit { fill: transparent; stroke: transparent; stroke-width: 2.4; transition: stroke .12s, fill .12s; } .key.can { cursor: pointer; } .key.can:hover .khit { stroke: #ffffff8c; } .key.sel .khit { stroke: #7db2ff; stroke-width: 3; fill: #3b82f629; } .key.down .khit { fill: #ffffff33; } .key.dimmed .khit { fill: #0a0a0b73; }
 .key .dot { fill: #7db2ff; pointer-events: none; } .key:focus-visible, .mhit:focus-visible { outline: none; } .key:focus-visible .khit, .mhit:focus-visible { stroke: #fff; stroke-width: 3; }
 .mhit { fill: transparent; stroke: transparent; stroke-width: 2; cursor: pointer; } .mhit:hover { stroke: #ffffff8c; }

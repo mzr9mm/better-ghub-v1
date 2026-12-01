@@ -1,12 +1,72 @@
-# Better G-Hub v1.1
+# Better G-Hub
 
-Native Windows controller for the Logitech G915 (cable or Lightspeed) and MX Master 3 (Unifying or Bolt). Rust + Tauri v2, React UI.
+A native Windows app that controls the Logitech G915 keyboard and the MX Master 3 mouse without G HUB or Options+. Rust and Tauri, no account, no telemetry; it talks to the devices directly over HID++ 2.0.
 
-![Lighting page](screenshot.png)
+![Devices page](screenshot.png)
 
-Unofficial. Not affiliated with Logitech. Tested on one G915 (EU Enter, full left Shift) and one MX Master 3; writing the keyboard's onboard memory has not been tried on hardware yet.
+Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Games. Their product names and trademarks are used only to say what this works with.
 
-Run `better-ghub.exe` (keep `WebView2Loader.dll` beside it). Settings: `%APPDATA%\Better G-Hub\config.json`. G HUB and Options+ must not run at the same time; the app offers to stop them.
+## What works with what
+
+| Setup | Status |
+|---|---|
+| G915 full size, EU layout, cable or Lightspeed | Tested |
+| G915 full size, US layout | Should work; the Enter area on screen is wrong |
+| G915 TKL, G815, G913, other keyboards | Not supported (only USB ids C33E and C541 are opened) |
+| MX Master 3, Unifying receiver | Tested |
+| MX Master 3 or 3S, Bolt receiver | Receiver is opened and the features are looked up, **never tested** |
+| Any mouse over Bluetooth | Not supported |
+| Linux, macOS | Not supported |
+
+Adding the MX Master 3S is the current goal. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Features
+
+**Keyboard**
+- Per-key colours, painted on a live picture of the keyboard, for each of M1, M2 and M3.
+- 20 animations, including ones that answer key presses (ripple, shockwave, lightning, fireworks and more). Press effects can also be laid over any colours.
+- A gallery of looks: ready-made ones, your own, favourites, and looks shared as text.
+- G1-G5 on three banks, and remapping of ordinary keys.
+- Macro recording in the app or on the keyboard itself (MR, G-key, type, MR).
+- Ignored keys per profile, such as the Windows key in games.
+- Idle dimming and switch-off, with an old-TV animation.
+- Onboard memory: read, back up, edit and restore the three stored profiles.
+
+**Mouse**
+- DPI, SmartShift, ratchet or free spin, wheel direction.
+- Thumb wheel: smooth or notched sideways scroll, Shift + scroll, zoom, volume, tabs, or your own two actions.
+- Wheel click, mode, back, forward and gesture buttons are reassignable; the gesture button has a tap action and four directions.
+
+**Actions** for keys, buttons and gestures: shortcuts, macros, typed text, mouse buttons, open an app, file or link, run a PowerShell command, switch profile or bank, DPI cycle, DPI while held, wheel mode, lights on/off.
+
+**Profiles** that follow the app in front.
+
+**EVE Online lights**: damage, repairs, tackle, jumps and bounties shown on the keyboard. It only reads the game log files EVE writes; nothing is sent to the game, and the ready-made EVE profile has no macros. F1-F8 are marked as modules in the EVE profile only.
+
+**App**: dark and light theme, tray, start with Windows, battery levels, and an activity log.
+
+## Before you run it
+
+- Quit G HUB and Options+ first (the app offers to stop them). They fight over the same devices.
+- **Writing the keyboard's onboard memory has not been tried on hardware.** The app backs up first and reads back, but treat it as experimental.
+- Some games forbid macros or remapping. Check the rules of the game.
+- Macros, key remaps and profiles need the app running. Quitting hands the devices back to their own memory.
+- Builds are not signed, so Windows SmartScreen may warn.
+
+Settings, log and backups live in `%APPDATA%\Better G-Hub`. `log.txt` starts fresh at every launch and can name controls you pressed and apps in front, so read it before posting it. `config.json` holds your macros and typed texts; do not share it.
+
+## Build
+
+There is no download yet; build it from source. You need Windows 10 or 11 with WebView2, a current Node.js (22 or newer), and stable Rust with `x86_64-pc-windows-gnu` and MinGW.
+
+```bash
+cd app/ui && npm ci && npm run build
+cd .. && cargo test --lib && cargo build --release
+```
+
+The result is `C:\bghub2_target\release\better-ghub.exe` (the GNU linker breaks on paths with spaces). Keep `WebView2Loader.dll` from the same folder beside it.
+
+To work on the interface without any hardware, run `npm run dev` in `app/ui`.
 
 ## Layout
 
@@ -22,19 +82,7 @@ Run `better-ghub.exe` (keep `WebView2Loader.dll` beside it). Settings: `%APPDATA
 | `app/src/engine.rs` | Threads and state |
 | `app/src/main.rs` | Tauri shell |
 | `app/src/bin/cli.rs` | Hardware test tool (`info`, `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints raw traffic |
-| `tools/keyboard_picture.py` | Builds the keyboard picture in `app/ui/src/assets` from two Logitech product photos |
 | `app/ui` | Interface; `npm run dev` runs it in a browser on fixture data |
-
-## Build
-
-Needs Rust (stable, `x86_64-pc-windows-gnu` with MinGW) and Node.js. `WebView2Loader.dll` is produced next to the exe.
-
-```bash
-cd app/ui && npm install && npm run build
-cd .. && cargo test --lib && cargo build --release
-```
-
-Output lands in `C:\bghub2_target\release` (the GNU linker breaks on paths with spaces).
 
 ## Facts measured on this hardware
 
@@ -52,5 +100,10 @@ Output lands in `C:\bghub2_target\release` (the GNU linker breaks on paths with 
 - Setting effect 0 blanks the keys briefly. It is done once per connection, never as a periodic refresh.
 - Version 1.0 cannot read settings that use the v1.1 animations (it sets the file aside).
 - `GetLastInputInfo` can be slightly ahead of `GetTickCount`; compare signed, or the lights go off mid-typing.
-- The keyboard picture is made from Logitech's product photos. Replace it before any public release.
 - Logitech's LampArray service (`logi_lamparray_service`, starts with Windows even without G HUB) takes the G915's lighting control away. The app takes it back and logs it; `tools/lamparray-off.ps1` disables the service, `lamparray-on.ps1` undoes it.
+
+## Licence
+
+[MIT](LICENSE). The mouse drawing was made by hand with product photos as reference. Third-party packages keep their own licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, and MPL-2.0 for a few unmodified crates); see `app/Cargo.lock` and `app/ui/package-lock.json`.
+
+Earlier versions in the git history contain a keyboard picture made from Logitech product photos. It is not covered by the MIT licence; do not reuse it.

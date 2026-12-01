@@ -206,6 +206,7 @@ impl Default for Config {
 }
 
 impl Profile {
+    pub fn is_eve(&self) -> bool { self.id == "eve" || self.apps.iter().any(|a| a.eq_ignore_ascii_case("exefile.exe")) }
     /// What each key should do on a bank. Ignoring a key wins over remapping it.
     pub fn key_actions(&self, bank: usize) -> BTreeMap<String, Action> {
         let mut m = self.banks[bank].remaps.clone();

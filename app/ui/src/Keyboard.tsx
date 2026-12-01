@@ -1,10 +1,8 @@
 import { memo, useEffect, useRef } from 'react';
 import { describe, hex, keyName, type Action, type Key, type Rgb } from './api';
 import { onFrame } from './frames';
-import base from './assets/base.webp';
-import legend from './assets/legend.png';
 
-// The picture is 1384 x 428; its keys sit on a 54.8 px grid, with a few blocks shifted and some keys
+// The drawing is 1384 x 428; its keys sit on a 54.8 px grid, with a few blocks shifted and some keys
 // that follow no grid. [left, top, width, height] of the cap.
 const W = 1384, H = 428, U = 54.8;
 type Box = [number, number, number, number];
@@ -29,24 +27,42 @@ function Shape({ of: k, grow = 0, ...rest }: { of: Key; grow?: number } & React.
 }
 const MX = [228, 280, 332, 383];
 
-/** Picture, light in the gaps and lit legends. Colours are set straight on the shapes, 20 times a second. */
+/** Media symbols on a 16 x 16 square. */
+const ICON: Record<string, string> = {
+  bright: 'M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0 -6zM7.2 0h1.6v3h-1.6zM7.2 13h1.6v3h-1.6zM0 7.2h3v1.6h-3zM13 7.2h3v1.6h-3z',
+  prev: 'M2 2h2v12h-2zM14 2v12l-9 -6z', next: 'M12 2h2v12h-2zM2 2v12l9 -6z', play: 'M1 2v12l8 -6zM10 2h2v12h-2zM13 2h2v12h-2z',
+  mute: 'M1 5h3l4 -4v14l-4 -4h-3zM10 5l1 -1l5 5l-1 1zM15 4l1 1l-5 5l-1 -1z',
+};
+const SHIFTED: Record<string, string> = { grave: '~', 1: '!', 2: '@', 3: '#', 4: '$', 5: '%', 6: '^', 7: '&', 8: '*', 9: '(', 0: ')', minus: '_', equal: '+', lbrack: '{', rbrack: '}', bslash: '|', semi: ':', quote: '"', comma: '<', dot: '>', slash: '?' };
+
+/** What is printed on the cap; its colour is the light of the key. */
+function Legend({ of: k, part }: { of: Key; part: 'legend' | 'bloom' }) {
+  const [x, y, w, h] = box(k), paint = { 'data-k': k.id, 'data-part': part, style: { opacity: 0 } };
+  if (k.id === 'logo') return <circle cx={x + w / 2} cy={y + h / 2} r={16} fill="none" strokeWidth={9} {...paint} data-line="" />;
+  if (ICON[k.id]) return <path d={ICON[k.id]} transform={`translate(${x + w / 2 - 8} ${y + h / 2 - 8})`} {...paint} />;
+  if (k.id === 'space') return <rect x={x + w / 2 - 12} y={y + 12} width={24} height={3} rx={1.5} {...paint} />;
+  const label = k.id === '5' ? '5' : k.label, word = label.length > 2 || k.group === 'mod' && label.length > 1;
+  return <text x={x + w / 2} y={y + (word ? 17 : 20)} textAnchor="middle" fontSize={word ? 10.5 : k.group === 'fn' || k.group === 'g' ? 14 : 17} fontWeight={700} {...paint}>{word ? label.toUpperCase() : label}</text>;
+}
+
+/** Drawn from the layout: deck, light in the gaps, caps and lit legends. Colours are set straight on the shapes, 20 times a second. */
 const Picture = memo(function Picture({ layout, bank, uid }: { layout: Key[]; bank: number; uid: string }) {
+  const caps = layout.filter(k => k.group !== 'logo');
   return (
     <>
       <defs>
-        <mask id={uid + 'l'} maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H} style={{ maskType: 'luminance' }}><image href={legend} width={W} height={H} /></mask>
-        {/* Light comes out around the caps, not through them. */}
-        <mask id={uid + 'g'} maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="#fff" />{layout.map(k => k.group !== 'logo' && <Shape key={k.id} of={k} grow={-1} fill="#0b0b0b" />)}</mask>
+        <linearGradient id={uid + 'd'} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--deck-edge)" /><stop offset=".04" stopColor="var(--deck)" /><stop offset="1" stopColor="var(--well)" /></linearGradient>
+        <linearGradient id={uid + 'c'} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#26262a" /><stop offset="1" stopColor="var(--cap)" /></linearGradient>
       </defs>
-      <image href={base} width={W} height={H} />
-      <g mask={`url(#${uid}g)`} style={{ mixBlendMode: 'screen' }} aria-hidden>
-        <g style={{ filter: 'blur(6px)' }}>{layout.map(k => k.group !== 'logo' && <Shape key={k.id} of={k} grow={ROUND.has(k.group) ? 1 : 3} data-k={k.id} data-part="glow" style={{ opacity: 0 }} />)}</g>
-      </g>
-      <g mask={`url(#${uid}l)`} aria-hidden>
-        {layout.map(k => <Shape key={k.id} of={k} data-k={k.id} data-part="legend" fill="#000" style={{ opacity: 0 }} />)}
-        {MX.map((x, b) => <circle key={x} cx={x} cy={38} r={18} fill={b === bank ? '#fff34d' : '#77777d'} />)}
-      </g>
-      <g mask={`url(#${uid}l)`} style={{ filter: 'blur(2.5px)', mixBlendMode: 'screen' }} aria-hidden>{layout.map(k => <Shape key={k.id} of={k} data-k={k.id} data-part="bloom" style={{ opacity: 0 }} />)}</g>
+      <rect width={W} height={H} rx={14} fill={`url(#${uid}d)`} />
+      <rect x={1146} y={22} width={190} height={30} rx={15} fill="var(--well)" stroke="#0008" />
+      {Array.from({ length: 29 }, (_, i) => <path key={i} d={`M${1159 + i * 5.9} 25v24`} stroke="#8a8d90" strokeOpacity={0.45} strokeWidth={2} />)}
+      <g style={{ filter: 'blur(6px)', mixBlendMode: 'screen' }} aria-hidden>{caps.map(k => <Shape key={k.id} of={k} grow={ROUND.has(k.group) ? 1 : 3} data-k={k.id} data-part="glow" style={{ opacity: 0 }} />)}</g>
+      {caps.map(k => <Shape key={k.id} of={k} fill={`url(#${uid}c)`} stroke="#0a0a0b" strokeWidth={1.5} />)}
+      {caps.map(k => SHIFTED[k.id] && <text key={k.id} x={box(k)[0] + box(k)[2] / 2} y={box(k)[1] + 38} textAnchor="middle" fontSize={12} fill="var(--cap-unlit)">{SHIFTED[k.id]}</text>)}
+      {MX.map((x, b) => <g key={x}><circle cx={x} cy={38} r={18} fill={`url(#${uid}c)`} stroke="#0a0a0b" strokeWidth={1.5} /><text x={x} y={43} textAnchor="middle" fontSize={13} fontWeight={700} fill={b === bank ? '#fff34d' : 'var(--cap-unlit)'}>{b < 3 ? `M${b + 1}` : 'MR'}</text></g>)}
+      <g aria-hidden>{layout.map(k => <Legend key={k.id} of={k} part="legend" />)}</g>
+      <g style={{ filter: 'blur(2.5px)', mixBlendMode: 'screen' }} aria-hidden>{layout.map(k => <Legend key={k.id} of={k} part="bloom" />)}</g>
     </>
   );
 });
@@ -77,7 +93,7 @@ export function Keyboard({ layout, bank, pressed, colors, live, selected = [], m
       const lift = top > 0 ? Math.pow(top / 255, 0.55) * 255 / top : 0;
       const col = hex(c.map(v => Math.min(255, Math.round(v * lift))) as Rgb);
       for (const e of parts.current![i]) {
-        e.style.fill = col;
+        if (e.dataset.line === '') e.style.stroke = col; else e.style.fill = col;
         e.style.opacity = top < 6 ? '0' : e.dataset.part === 'glow' ? '0.8' : e.dataset.part === 'bloom' ? '0.55' : '1';
       }
     });

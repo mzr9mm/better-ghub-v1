@@ -795,7 +795,7 @@ impl Engine {
                 }
             }
             let s = self.state();
-            let (l, sl) = { let c = self.cfg.read().unwrap(); (c.profile(&s.profile).banks[s.bank as usize].lighting.clone(), c.sleep.clone()) };
+            let (l, sl, eve_profile) = { let c = self.cfg.read().unwrap(); let p = c.profile(&s.profile); (p.banks[s.bank as usize].lighting.clone(), c.sleep.clone(), p.is_eve()) };
             let trial = { let mut t = self.trying.lock().unwrap(); if t.as_ref().is_some_and(|x| x.1.elapsed().as_secs() > 12) { *t = None; } t.as_ref().map(|x| x.0.clone()) };
             let l = trial.unwrap_or(l);
             if scene != (s.profile.clone(), s.bank) { scene = (s.profile.clone(), s.bank); scene_at = Some((tick, 0)); }
@@ -803,7 +803,7 @@ impl Engine {
             let now = self.hook.now();
             let mut base = lighting::render(&l, t0.elapsed().as_secs_f32(), &presses, now);
             let game = l.game.as_deref() == Some("eve") && !matches!(l.mode, LightMode::Off | LightMode::Onboard);
-            if game { base = eve::paint(base, &self.eve.lock().unwrap(), now, l.a); }
+            if game { base = eve::paint(base, &self.eve.lock().unwrap(), now, eve_profile.then_some(l.a)); }
 
             if idle_at.elapsed() > Duration::from_millis(150) {
                 let (read, passed) = (system::idle_secs(), idle_at.elapsed().as_secs_f32());

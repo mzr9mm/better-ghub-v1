@@ -3,6 +3,8 @@ name = "better-ghub"
 version = "1.1.0"
 edition = "2021"
 description = "Native controller for Logitech G915 and MX Master 3"
+license = "MIT"
+repository = "https://github.com/mzr9mm/better-ghub-v1"
 default-run = "better-ghub"
 
 [lib]

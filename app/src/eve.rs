@@ -86,7 +86,9 @@ fn pulse(age: f32, life: f32) -> f32 { if (0.0..life).contains(&age) { 1.0 - age
 pub const LIFE: f32 = 60.0;
 
 /// Lays the events over the picture. Everything fades smoothly, so a long fight never strobes.
-pub fn paint(base: Frame, events: &[Event], now: f32, accent: Rgb) -> Frame {
+/// `modules` is the colour that marks F1-F8; other profiles pass none, so their own colours stay.
+pub fn paint(base: Frame, events: &[Event], now: f32, modules: Option<Rgb>) -> Frame {
+    if modules.is_none() && events.is_empty() { return base; }
     let of = |k: Kind| events.iter().filter(move |e| e.kind == k);
     let newest = |k: Kind| of(k).map(|e| now - e.at).fold(f32::MAX, f32::min);
     let taken = of(Kind::Hit).filter(|e| now - e.at < 4.0).map(|e| e.amount * (1.0 - (now - e.at) / 4.0)).sum::<f32>();
@@ -105,7 +107,7 @@ pub fn paint(base: Frame, events: &[Event], now: f32, accent: Rgb) -> Frame {
             let (x, y) = (k.x + k.w / 2.0, k.y + k.h / 2.0);
             let mut c = c;
             let fnum: u32 = k.id.strip_prefix('f').and_then(|n| n.parse().ok()).unwrap_or(0);
-            if (1..=8).contains(&fnum) { c = screen(c, scale(accent, 0.75)); }
+            if let Some(a) = modules.filter(|_| (1..=8).contains(&fnum)) { c = screen(c, scale(a, 0.75)); }
             if warn > 0.0 && (9..=12).contains(&fnum) { c = mix(c, [255, 150, 0], warn); }
             // Red closes in from the sides while you are being hit.
             if under_fire > 0.02 { c = mix(c, [255, 0, 10], under_fire * (((x - 12.0).abs() / 12.0).powi(2) * 0.8 + 0.2)); }
@@ -167,14 +169,23 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
+    fn outside_the_eve_profile_only_events_change_the_colours() {
+        let red = vec![[255, 0, 0]; KEYS.len()];
+        assert_eq!(paint(red.clone(), &[], 100.0, None), red);
+        let e = [Event { kind: Kind::Dealt, amount: 500.0, at: 100.0 }];
+        let f = paint(red.clone(), &e, 100.2, None);
+        assert!(f.iter().zip(KEYS).any(|(c, k)| k.group == Group::Pad && c[2] > 0), "events still show");
+        assert!(f.iter().zip(KEYS).all(|(c, k)| k.group != Group::Fn || c[1] + c[2] == 0), "F keys keep the preset");
+    }
+    #[test]
     fn quiet_space_only_marks_the_modules_and_events_fade() {
         let b = crate::lighting::black();
-        let calm = paint(b.clone(), &[], 100.0, [0, 150, 255]);
+        let calm = paint(b.clone(), &[], 100.0, Some([0, 150, 255]));
         assert_eq!(calm.iter().filter(|c| c.iter().any(|v| *v > 0)).count(), 8);
         for k in [Kind::Hit, Kind::Dealt, Kind::Repair, Kind::Drain, Kind::Tackled, Kind::Bounty, Kind::Mining, Kind::Jump, Kind::Undock, Kind::Warning] {
             let e = [Event { kind: k, amount: 500.0, at: 100.0 }];
-            assert!(paint(b.clone(), &e, 100.4, [0, 150, 255]) != calm, "{k:?} shows nothing");
-            assert_eq!(paint(b.clone(), &e, 106.0, [0, 150, 255]), calm, "{k:?} does not end");
+            assert!(paint(b.clone(), &e, 100.4, Some([0, 150, 255])) != calm, "{k:?} shows nothing");
+            assert_eq!(paint(b.clone(), &e, 106.0, Some([0, 150, 255])), calm, "{k:?} does not end");
         }
     }
 }
