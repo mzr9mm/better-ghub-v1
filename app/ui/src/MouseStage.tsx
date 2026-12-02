@@ -1,7 +1,7 @@
 // Where things are on the 3D MX Master 3 and where the camera goes for each of them.
 // Model space (metres): x towards the thumb side, y up, z towards the front, origin under the
 // middle. Points were picked on the model (open the app with ?pick and click: it logs them).
-import type { View } from './Mouse3D';
+import type { View } from './Stage3D';
 
 type V3 = [number, number, number];
 

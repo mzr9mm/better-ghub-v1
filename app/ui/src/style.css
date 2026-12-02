@@ -179,3 +179,48 @@ kbd { font: 600 12.5px "Segoe UI Variable Text", "Segoe UI", sans-serif; backgro
 .quick-list button.on i { background: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
 .quick .link { justify-self: start; border: 0; background: none; padding: 2px 0; color: var(--accent-text); font: inherit; font-size: 13px; cursor: pointer; }
 .sub-title { font-size: 12px; color: var(--mute); font-weight: 500; margin-top: 6px; }
+
+/* ---- one 3D desk for the whole app (Stage3D) -------------------------------------------- */
+.stage3d-layer.m3d { position: fixed; left: 0; top: 0; z-index: 2; min-height: 0; width: 0; height: 0; overflow: hidden; border-radius: 0; }
+.stage-slot { position: absolute; inset: 0; }
+.stage3d .overview { z-index: 4; } .stage-hint { z-index: 3; }
+.kbslot { position: relative; height: clamp(280px, 44vh, 480px); margin: -8px 0 0; border-radius: 14px; background: radial-gradient(120% 100% at 50% 30%, color-mix(in oklch, var(--panel) 85%, #fff 3%) 0%, var(--bg) 75%); }
+
+/* home */
+.home { height: 100%; display: grid; grid-template-rows: clamp(340px, 56vh, 640px) auto; align-content: start; }
+.home-stage { position: relative; min-height: 0; background: radial-gradient(90% 80% at 50% 45%, color-mix(in oklch, var(--panel) 85%, #fff 3%) 0%, var(--bg) 72%); }
+.home-top { position: absolute; top: 16px; right: 24px; z-index: 3; display: flex; gap: 10px; align-items: center; }
+.qcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 4px 24px 24px; max-width: 1500px; width: 100%; margin: 0 auto; }
+.qcard { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; transition: border-color .2s, transform .2s var(--ease); }
+.qcard:hover, .qcard:focus-within { border-color: color-mix(in oklch, var(--accent) 55%, var(--line)); }
+.qcard > header { display: flex; align-items: center; gap: 9px; margin: 0; min-height: 30px; } .qcard > header h2 { flex: 1; } .qcard > header > svg { color: var(--mute); }
+.qcard .link { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; padding: 2px 0; color: var(--accent-text); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.qcard .now { color: var(--mute); font-size: 13px; margin-top: -6px; }
+.qcard .slider, .qcard .field { padding: 2px 0; }
+.looks { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--raise); color: var(--text); border-radius: 99px; padding: 4px 11px; font: inherit; font-size: 12.5px; cursor: pointer; transition: border-color .15s, background .15s; }
+.chip:hover { border-color: var(--mute); } .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.glist { display: grid; gap: 2px; margin: 0 -8px; }
+.glist button { display: grid; grid-template-columns: 42px 1fr 14px; gap: 10px; align-items: center; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.glist button:hover { background: var(--raise); } .glist button.down { background: var(--accent-soft); } .glist button span { color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .glist button > svg { color: var(--mute); }
+.facts.status { grid-template-columns: 1fr; gap: 9px; } .facts.status div { display: flex; justify-content: space-between; gap: 12px; } .facts.status dd { text-align: right; } .facts.status small { display: block; color: var(--mute); font-size: 12px; }
+@media (max-width: 1180px) { .qcards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Assignments: five lists like G HUB, the pick's details below. */
+.assign { width: 100%; justify-items: stretch; gap: 10px; }
+.assign-now { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--raise); }
+.assign-now > span { flex: 1; min-width: 0; display: grid; } .assign-now small { color: var(--mute); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; } .assign-now b { overflow-wrap: anywhere; }
+.atabs { display: flex; flex-wrap: wrap; gap: 2px 14px; border-bottom: 1px solid var(--line); }
+.atabs button { border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); padding: 7px 0 8px; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; transition: color .12s, box-shadow .12s; }
+.atabs button:hover { color: var(--text); } .atabs button.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--text); }
+.alist { max-height: 360px; overflow: auto; margin: 0 -6px; padding: 0 6px; overscroll-behavior: contain; }
+.assign.nested .alist { max-height: 260px; }
+.agroup { display: grid; gap: 1px; padding-bottom: 6px; } .agroup + .agroup { border-top: 1px solid var(--line); padding-top: 4px; } .agroup > .hint { margin: 0 0 6px; } .agroup > .btn, .agroup > textarea { justify-self: start; margin: 6px 0; } .agroup > textarea { width: 100%; }
+.ghead { display: flex; align-items: center; justify-content: space-between; border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; padding: 8px 4px; cursor: pointer; text-align: left; } .ghead svg { color: var(--mute); transition: transform .15s var(--ease); } .ghead[aria-expanded="false"] svg { transform: rotate(-90deg); } .ghead.static { cursor: default; }
+.agroup [role="radiogroup"] > button { display: grid; grid-template-columns: minmax(0, 46%) 1fr; gap: 12px; align-items: center; width: 100%; padding: 7px 8px; border: 0; border-bottom: 1px solid color-mix(in oklch, var(--line) 60%, transparent); border-radius: 0; background: none; color: var(--mute); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; transition: background .1s, color .1s; }
+.agroup [role="radiogroup"] > button:hover { background: var(--raise); color: var(--text); }
+.agroup [role="radiogroup"] > button kbd { font: inherit; color: var(--text); background: none; border: 0; padding: 0; overflow-wrap: anywhere; }
+.agroup [role="radiogroup"] > button kbd:empty { display: none; } .agroup [role="radiogroup"] > button:has(kbd:empty) { grid-template-columns: 1fr; color: var(--text); }
+.agroup [role="radiogroup"] > button.on { background: var(--accent-soft); color: var(--accent-text); border-radius: 6px; }
+.adetail { display: grid; gap: 8px; } .adetail > * { width: 100%; }
+.gamelist { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }

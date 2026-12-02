@@ -166,6 +166,8 @@ impl Mx3 {
         Some((u16::from_be_bytes([r[7], r[8]]), r[13]))
     }
 
+    pub fn firmware(&self) -> Option<String> { self.ch.firmware(self.dev, *self.feats.get(&F_INFO)?) }
+
     pub fn battery(&self) -> Option<Battery> {
         if let Ok(r) = self.call(F_BATTERY, 0, &[]) { return Some(Self::decode_battery(&r)); }
         let r = self.call(F_BATTERY_U, 1, &[]).ok()?;

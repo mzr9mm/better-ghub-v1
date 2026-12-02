@@ -130,3 +130,24 @@ mod tests {
         assert_eq!(super::since(500, u32::MAX - 499), 1000);
     }
 }
+
+/// Mutes or unmutes the default microphone (both the console and the communications default, so
+/// Discord, Teams and games all hear the change). Returns whether it is muted now.
+pub fn toggle_mic() -> Result<bool, String> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{eCapture, eCommunications, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    let fail = |e: windows::core::Error| format!("Microphone: {}", e.message());
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(fail)?;
+        let main = en.GetDefaultAudioEndpoint(eCapture, eConsole).map_err(|_| "No microphone found".to_string())?;
+        let v: IAudioEndpointVolume = main.Activate(CLSCTX_ALL, None).map_err(fail)?;
+        let mute = !v.GetMute().map_err(fail)?.as_bool();
+        v.SetMute(mute, std::ptr::null()).map_err(fail)?;
+        if let Ok(comm) = en.GetDefaultAudioEndpoint(eCapture, eCommunications) {
+            if let Ok(c) = comm.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) { let _ = c.SetMute(mute, std::ptr::null()); }
+        }
+        Ok(mute)
+    }
+}

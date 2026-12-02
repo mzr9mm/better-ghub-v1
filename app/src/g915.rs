@@ -11,6 +11,7 @@ use std::time::Duration;
 pub const PID_LIGHTSPEED: u16 = 0xC541;
 pub const PID_WIRED: u16 = 0xC33E;
 
+pub const F_INFO: u16 = 0x0003;
 pub const F_STATUS: u16 = 0x1D4B;
 pub const F_VOLTAGE: u16 = 0x1001;
 pub const F_DISABLE: u16 = 0x4522;
@@ -49,7 +50,7 @@ impl G915 {
             return Err(PpError::Receiver(0x09));
         }
         let mut feats = HashMap::new();
-        for id in [F_STATUS, F_VOLTAGE, F_DISABLE, F_GKEY, F_MKEY, F_MR, F_BRIGHT, F_RGB, F_PERKEY, F_ONBOARD] {
+        for id in [F_INFO, F_STATUS, F_VOLTAGE, F_DISABLE, F_GKEY, F_MKEY, F_MR, F_BRIGHT, F_RGB, F_PERKEY, F_ONBOARD] {
             if let Some(i) = ch.feature(dev, id)? {
                 feats.insert(id, i);
             }
@@ -157,6 +158,8 @@ impl G915 {
         }
         Ok(())
     }
+
+    pub fn firmware(&self) -> Option<String> { self.ch.firmware(self.dev, *self.feats.get(&F_INFO)?) }
 
     pub fn battery(&self) -> Option<Battery> {
         let r = self.call(F_VOLTAGE, 0, &[]).ok()?;

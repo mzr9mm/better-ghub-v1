@@ -41,6 +41,8 @@ pub enum Action {
     DpiShift { dpi: u16 },
     WheelMode,
     LightsToggle,
+    /// Mutes or unmutes the default microphone in Windows.
+    MicMute,
     Gesture { tap: Box<Action>, up: Box<Action>, down: Box<Action>, left: Box<Action>, right: Box<Action> },
 }
 
@@ -152,7 +154,11 @@ pub struct Profile {
     /// Keys that do nothing while this profile is active. Blocked by the keyboard hook; the list is also
     /// sent to the keyboard (4522), which on its own did not stop the Win key on the G915.
     pub disabled_keys: Vec<String>,
+    /// Game mode: keys the G915 itself turns off while its game mode button is lit (4522).
+    #[serde(default = "game_keys")]
+    pub game_keys: Vec<String>,
 }
+fn game_keys() -> Vec<String> { vec!["lwin".into(), "rwin".into(), "menu".into()] }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

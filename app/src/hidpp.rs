@@ -214,6 +214,16 @@ impl Channel {
         matches!(self.request_t(dev, 0, 1, &[0, 0, 0x5A], 250), Ok(r) if r[2] == 0x5A)
     }
 
+    /// Version of the main firmware from 0003 (getFwInfo), written like G HUB does: "9.4.42".
+    pub fn firmware(&self, dev: u8, idx: u8) -> Option<String> {
+        let n = self.request(dev, idx, 0, &[]).ok()?[0];
+        for e in 0..n.min(8) {
+            let r = self.request(dev, idx, 1, &[e]).ok()?;
+            if r[0] & 0x0F == 0 { return Some(format!("{:x}.{:x}.{:x}", r[4], r[5], u16::from_be_bytes([r[6], r[7]]))); }
+        }
+        None
+    }
+
     pub fn name(&self, dev: u8) -> Option<String> {
         let f = self.feature(dev, 0x0005).ok()??;
         let len = (self.request(dev, f, 0, &[]).ok()?[0] as usize).min(64);

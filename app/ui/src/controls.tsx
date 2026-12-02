@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Circle, CircleDot, Keyboard as KeyIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Circle, CircleDot, Keyboard as KeyIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
 import { codeToId, describe, hex, invoke, keyName, unhex, type Action, type Boot, type Profile, type Rgb, type Step } from './api';
-import { GESTURES, QUICK, quickName } from './quick';
+import { GESTURES, quickName } from './quick';
+import { ACTIONS, COMMANDS, isItem, SYSTEM, tabOf, type ATab, type Group, type Item } from './assign';
 
 export function Toggle({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
@@ -168,19 +169,45 @@ const FRESH: Record<string, () => Action> = {
   gesture: () => ({ type: 'gesture', tap: keysOf('lwin', 'tab'), up: keysOf('lwin', 'up'), down: keysOf('lwin', 'd'), left: keysOf('lctrl', 'lwin', 'left'), right: keysOf('lctrl', 'lwin', 'right') }),
 };
 
+const TABS: [ATab, string][] = [['commands', 'Commands'], ['keys', 'Keys'], ['actions', 'Actions'], ['macros', 'Macros'], ['system', 'System']];
+const shortcut = (a: Action) => (a.type === 'keys' ? a.keys.map(keyName).join(' + ') : '');
+
+/** Assignments, like G HUB: five lists to pick from, then the details of the pick below. */
 export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: { value: Action; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; kind: 'gkey' | 'key' | 'button' | 'gesture' | 'wheel'; nested?: boolean }) {
-  const groups: [string, [string, string][]][] = [
-    ['Control', [['default', kind === 'gkey' ? 'Nothing' : 'Default'], ...(kind === 'key' || kind === 'button' || kind === 'gesture' ? [['disabled', 'Disabled'] as [string, string]] : []), ...(kind === 'gesture' && !nested ? [['gesture', 'Gestures'] as [string, string]] : [])]],
-    ['Input', [['keys', 'Keys or shortcut'], ['macro', 'Macro'], ['text', 'Type text'], ['mouse', 'Mouse button']]],
-    ['System', [['launch', 'Open app, file or link'], ['command', 'PowerShell command']]],
-    ['Devices', [['profile', 'Switch profile'], ['bank', 'Switch M bank'], ['dpiCycle', 'Cycle DPI'], ...(nested || kind === 'wheel' ? [] : [['dpiShift', 'DPI while held'] as [string, string]]), ['wheelMode', 'Ratchet / free spin'], ['lightsToggle', 'Lights on / off']]],
-  ];
   const a = value;
-  const quick = kind !== 'wheel' && a.type !== 'gesture';
+  const [tab, setTab] = useState<ATab>(() => tabOf(a));
+  const [q, setQ] = useState('');
+  const [shut, setShut] = useState<string[]>([]);
+  const t = q.trim().toLowerCase();
+  const pick = (x: Action) => onChange(structuredClone(x));
+  const canDisable = kind === 'key' || kind === 'button' || kind === 'gesture';
+  const gestureSet = kind === 'gesture' && !nested;
+  const row = (it: Item, key: string) => {
+    const on = isItem(it, a);
+    return (
+      <button key={key} role="radio" aria-checked={on} className={on ? 'on' : ''} onClick={() => { if (!on) pick(it.a); }}>
+        <kbd>{shortcut(it.a)}</kbd><span>{it.name}</span>
+      </button>
+    );
+  };
+  const groups = (list: Group[]) => {
+    const shown = list.map(g => ({ ...g, items: g.items.filter(i => !t || (i.name + ' ' + (i.find ?? '') + ' ' + g.name + ' ' + shortcut(i.a)).toLowerCase().includes(t)) })).filter(g => g.items.length);
+    if (!shown.length) return <p className="hint">Nothing matches.</p>;
+    return shown.map(g => {
+      const closed = !t && shut.includes(g.name);
+      return (
+        <div key={g.name} className="agroup">
+          <button className="ghead" aria-expanded={!closed} onClick={() => setShut(s => closed ? s.filter(x => x !== g.name) : [...s, g.name])}>{g.name}<ChevronDown size={15} /></button>
+          {!closed && <>{g.note && <p className="hint">{g.note}</p>}<div role="radiogroup" aria-label={g.name}>{g.items.map((it, i) => row(it, g.name + i))}</div></>}
+        </div>
+      );
+    });
+  };
+  const keys = [...boot.layout.filter(k => k.scan !== 0).map(k => k.id), ...boot.extra.map(e => e[0])];
+  const keyItems: Item[] = keys.filter(k => !t || keyName(k).toLowerCase().includes(t) || k.includes(t)).map(k => ({ name: keyName(k), a: { type: 'keys', keys: [k] } }));
   return (
-    <div className="editor">
-      {quick && <QuickPicker value={a} onChange={onChange} nested={nested} />}
-      {kind === 'gesture' && !nested && (
+    <div className={'editor assign' + (nested ? ' nested' : '')}>
+      {gestureSet && (
         <select className="kind" aria-label="Gesture set" value={a.type === 'gesture' ? quickName(a) ?? 'custom' : 'none'} onChange={e => {
           const g = GESTURES.find(x => x.name === e.target.value);
           if (g) onChange(structuredClone(g.a)); else if (e.target.value === 'custom' && a.type !== 'gesture') onChange(FRESH.gesture()); else if (e.target.value === 'none') onChange({ type: 'default' });
@@ -190,54 +217,40 @@ export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: 
           <option value="custom">Custom gestures</option>
         </select>
       )}
-      {quick && <b className="sub-title">Or build your own</b>}
-      {a.type !== 'gesture' && <select className="kind" aria-label="Action" value={a.type} onChange={e => onChange(FRESH[e.target.value]())}>
-        {groups.map(([g, o]) => <optgroup key={g} label={g}>{o.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</optgroup>)}
-      </select>}
-      {a.type === 'keys' && <KeyCapture keys={a.keys} extra={boot.extra} onChange={keys => onChange({ ...a, keys })} />}
-      {a.type === 'macro' && <MacroEditor a={a} onChange={onChange} />}
-      {a.type === 'text' && <textarea rows={3} aria-label="Text" placeholder="Text to type" value={a.text} onChange={e => onChange({ ...a, text: e.target.value })} />}
-      {a.type === 'launch' && <><input aria-label="Target" placeholder="C:\path\app.exe, file or https://…" value={a.target} onChange={e => onChange({ ...a, target: e.target.value })} /><input aria-label="Arguments" placeholder="Arguments (optional)" value={a.args} onChange={e => onChange({ ...a, args: e.target.value })} /></>}
-      {a.type === 'command' && <textarea rows={3} aria-label="Command" className="mono" placeholder="Get-Date | Set-Clipboard" value={a.command} onChange={e => onChange({ ...a, command: e.target.value })} />}
-      {a.type === 'mouse' && <select aria-label="Button" value={a.button} onChange={e => onChange({ ...a, button: e.target.value })}>{['left', 'right', 'middle', 'back', 'forward'].map(b => <option key={b} value={b}>{b[0].toUpperCase() + b.slice(1)}</option>)}</select>}
-      {a.type === 'profile' && <select aria-label="Profile" value={a.id} onChange={e => onChange({ ...a, id: e.target.value })}>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-      {a.type === 'bank' && <select aria-label="Bank" value={a.bank} onChange={e => onChange({ ...a, bank: +e.target.value })}>{[0, 1, 2].map(b => <option key={b} value={b}>M{b + 1}</option>)}</select>}
-      {a.type === 'dpiCycle' && <DpiList steps={a.steps} onChange={steps => onChange({ ...a, steps })} />}
-      {a.type === 'dpiShift' && <DpiSlider label="While held" value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} />}
-      {a.type === 'gesture' && <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} />}
-      {!nested && !['default', 'disabled', 'gesture'].includes(a.type) && <TestButton a={a} />}
+      {a.type === 'gesture' ? <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} /> : <>
+        <div className="assign-now">
+          <span><small>Assigned</small><b>{a.type === 'default' ? (kind === 'gkey' ? 'Nothing' : 'Default') : describe(a, profiles)}</b></span>
+          {a.type !== 'default' && <button className="btn" onClick={() => onChange({ type: 'default' })}>{kind === 'gkey' ? 'Clear' : 'Default'}</button>}
+          {canDisable && a.type !== 'disabled' && <button className="btn" onClick={() => onChange({ type: 'disabled' })}>Disable</button>}
+        </div>
+        <nav className="atabs" role="tablist" aria-label="Lists">{TABS.map(([v, n]) => <button key={v} role="tab" aria-selected={tab === v} className={tab === v ? 'on' : ''} onClick={() => { setTab(v); setQ(''); }}>{n}</button>)}</nav>
+        {tab !== 'macros' && <input type="search" placeholder={tab === 'keys' ? 'Search for a key' : tab === 'actions' ? 'Search for an action' : tab === 'system' ? 'Search for a system control' : 'Search for a command'} aria-label="Search" value={q} onChange={e => setQ(e.target.value)} />}
+        <div className="alist">
+          {tab === 'commands' && groups(COMMANDS)}
+          {tab === 'actions' && groups(ACTIONS)}
+          {tab === 'system' && groups(SYSTEM)}
+          {tab === 'keys' && <>
+            <div className="agroup"><b className="ghead static">Shortcut</b><KeyCapture keys={a.type === 'keys' ? a.keys : []} extra={boot.extra} onChange={k => onChange({ type: 'keys', keys: k })} /></div>
+            <div className="agroup"><b className="ghead static">One key</b><div role="radiogroup" aria-label="Keys">{keyItems.map((it, i) => row(it, 'k' + i))}</div></div>
+          </>}
+          {tab === 'macros' && <div className="agroup">
+            {a.type === 'macro' ? <MacroEditor a={a} onChange={onChange} /> : <button className="btn primary" onClick={() => onChange(FRESH.macro())}><Circle size={14} /> New macro</button>}
+            {a.type === 'text' ? <textarea rows={3} aria-label="Text" placeholder="Text to type" value={a.text} onChange={e => onChange({ ...a, text: e.target.value })} /> : <button className="btn" onClick={() => onChange(FRESH.text())}>Type a text</button>}
+            <p className="hint">A macro plays keys with their timing. Record it from the keyboard, then trim the waits.</p>
+          </div>}
+        </div>
+        {a.type === 'launch' && <div className="adetail"><input aria-label="Target" placeholder="C:\path\app.exe, file or https://…" value={a.target} onChange={e => onChange({ ...a, target: e.target.value })} /><input aria-label="Arguments" placeholder="Arguments (optional)" value={a.args} onChange={e => onChange({ ...a, args: e.target.value })} /></div>}
+        {a.type === 'command' && <div className="adetail"><textarea rows={3} aria-label="Command" className="mono" placeholder="Get-Date | Set-Clipboard" value={a.command} onChange={e => onChange({ ...a, command: e.target.value })} /></div>}
+        {a.type === 'profile' && <div className="adetail"><select aria-label="Profile" value={a.id} onChange={e => onChange({ ...a, id: e.target.value })}>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+        {a.type === 'bank' && <div className="adetail"><select aria-label="Bank" value={a.bank} onChange={e => onChange({ ...a, bank: +e.target.value })}>{[0, 1, 2].map(b => <option key={b} value={b}>M{b + 1}</option>)}</select></div>}
+        {a.type === 'dpiCycle' && <div className="adetail"><DpiList steps={a.steps} onChange={steps => onChange({ ...a, steps })} /></div>}
+        {a.type === 'dpiShift' && <div className="adetail"><DpiSlider label="While held" value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} /></div>}
+        {!nested && !['default', 'disabled'].includes(a.type) && <TestButton a={a} />}
+      </>}
     </div>
   );
 }
-/** Searchable list of ready-made actions, like the Actions panel of Options+. */
-function QuickPicker({ value, onChange, nested }: { value: Action; onChange: (a: Action) => void; nested?: boolean }) {
-  const [q, setQ] = useState('');
-  const [all, setAll] = useState(false);
-  const cur = quickName(value);
-  const t = q.trim().toLowerCase();
-  const hits = QUICK.filter(x => !t || (x.name + ' ' + (x.find ?? '') + ' ' + x.group).toLowerCase().includes(t));
-  const shown = t || all ? hits : hits.filter(x => x.group === 'Recommended' || x.name === cur);
-  const groups = [...new Set(shown.map(x => x.group))];
-  return (
-    <div className={'quick' + (nested ? ' nested' : '')}>
-      <input type="search" placeholder="Search actions" aria-label="Search actions" value={q} onChange={e => setQ(e.target.value)} />
-      <div className="quick-list" role="radiogroup" aria-label="Actions">
-        {groups.map(g => (
-          <div key={g}>
-            <b>{g}</b>
-            {shown.filter(x => x.group === g).map(x => (
-              <button key={x.name} role="radio" aria-checked={cur === x.name} className={cur === x.name ? 'on' : ''} onClick={() => onChange(structuredClone(x.a))}>
-                <i />{x.name}
-              </button>
-            ))}
-          </div>
-        ))}
-        {!shown.length && <p className="hint">Nothing matches. Build it below.</p>}
-      </div>
-      {!t && <button className="link" onClick={() => setAll(!all)}>{all ? 'Fewer actions' : `All ${QUICK.length} actions`}</button>}
-    </div>
-  );
-}
+
 const DIRS: ['up' | 'down' | 'left' | 'right' | 'tap', string, LucideIcon][] = [['up', 'Up', ArrowUp], ['down', 'Down', ArrowDown], ['left', 'Left', ArrowLeft], ['right', 'Right', ArrowRight], ['tap', 'Click', CircleDot]];
 function GestureEditor({ a, onChange, boot, profiles }: { a: Extract<Action, { type: 'gesture' }>; onChange: (a: Action) => void; boot: Boot; profiles: Profile[] }) {
   const [dir, set] = useState<(typeof DIRS)[number][0]>('up');

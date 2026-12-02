@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bluetooth, Cable, ChevronRight, Copy, Cpu, FolderOpen, Gamepad2, Gauge, Keyboard as KbIcon, Layers, Lightbulb, Moon, MousePointerClick, Palette, Play, Plus, Power, Radio, RefreshCw, Repeat2, Settings as Cog, Trash2, Undo2, Unplug, Zap, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bluetooth, Cable, ChevronRight, Copy, Cpu, FolderOpen, Gamepad2, Gauge, Joystick, Keyboard as KbIcon, Layers, Lightbulb, Moon, MousePointerClick, Palette, Play, Plus, Power, Radio, RefreshCw, Repeat2, Settings as Cog, Trash2, Undo2, Unplug, Zap, type LucideIcon } from 'lucide-react';
+import { X } from 'lucide-react';
 import { describe, hex, invoke, keyName, listen, setExtra, toUsage, usageName, type Action, type AppState, type Bank, type Boot, type Config, type Device, type Key, type Lighting, type Memory, type MouseCfg, type Profile, type Rgb } from './api';
 import { ActionEditor, Card, DpiSlider, mouseDpi, Color, Confirm, KeyCapture, Segments, Select, Slider, Toggle } from './controls';
 import { Keyboard } from './Keyboard';
-import { applyLook, EFFECTS, Gallery, LAYERS, soleColour } from './Gallery';
+import { applyLook, EFFECTS, Gallery, items, LAYERS, soleColour } from './Gallery';
 import { Mouse, PARTS } from './Mouse';
-import { Mouse3D, useHasModel, type MouseColor, type Spot } from './Mouse3D';
+import { kbPoint, mouseView, Stage3D, StageSlot, useModels, type MouseColor, type Spot, type V3, type View } from './Stage3D';
 import { ANCHORS, OVERVIEW, TOPVIEW, closeView } from './MouseStage';
 
 type Page = 'home' | 'keyboard' | 'mouse' | 'profiles' | 'settings';
-interface Ctx { boot: Boot; cfg: Config; st: AppState; profile: Profile; bank: Bank; edit: (f: (c: Config) => void) => void; editProfile: (f: (p: Profile) => void) => void; editBank: (f: (b: Bank) => void) => void; go: (p: Page) => void; fail: (e: unknown) => void }
+/** Where to land on a page when coming from a shortcut on Home. */
+interface Intent { tab?: string; g?: number }
+interface Ctx { boot: Boot; cfg: Config; st: AppState; profile: Profile; bank: Bank; edit: (f: (c: Config) => void) => void; editProfile: (f: (p: Profile) => void) => void; editBank: (f: (b: Bank) => void) => void; go: (p: Page, i?: Intent) => void; intent?: Intent; fail: (e: unknown) => void }
 
 const THUMB: [string, string][] = [['scroll', 'Scroll sideways (smooth)'], ['scrollNotched', 'Scroll sideways (whole notches)'], ['shiftScroll', 'Shift + wheel'], ['zoom', 'Zoom'], ['volume', 'Volume'], ['tabs', 'Switch tabs'], ['custom', 'Custom actions'], ['native', 'Hardware default']];
 const thumbName = (t: string) => THUMB.find(x => x[0] === t)?.[1] ?? t;
@@ -25,7 +28,10 @@ export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [cfg, setCfg] = useState<Config | null>(null);
   const [st, setSt] = useState<AppState | null>(null);
-  const [page, go] = useState<Page>('home');
+  const [page, setPage] = useState<Page>('home');
+  const intent = useRef<Intent | undefined>();
+  const go = useCallback((p: Page, i?: Intent) => { intent.current = i; setPage(p); }, []);
+  const models = useModels();
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const [error, setError] = useState('');
   const cfgRef = useRef<Config | null>(null);
@@ -58,7 +64,7 @@ export default function App() {
   if (!boot || !cfg || !st) return <div className="fatal" aria-busy="true" />;
   const profile = cfg.profiles.find(p => p.id === st.profile) ?? cfg.profiles[0];
   const ctx: Ctx = {
-    boot, cfg, st, profile, bank: profile.banks[st.bank], edit, go, fail,
+    boot, cfg, st, profile, bank: profile.banks[st.bank], edit, go, fail, intent: intent.current,
     editProfile: f => edit(c => { const p = c.profiles.find(p => p.id === profile.id); if (p) f(p); }),
     editBank: f => edit(c => { const p = c.profiles.find(p => p.id === profile.id); if (p) f(p.banks[st.bank]); }),
   };
@@ -70,7 +76,7 @@ export default function App() {
       <header className="bar">
         <div className="title">
           {page !== 'home' && <button className="icon box" aria-label="Back to devices" title="Back to devices" onClick={() => go('home')}><ArrowLeft size={17} /></button>}
-          <div className={dev ? 'title' : 'stacked'}><h1>{titles[page]}</h1>{page === 'home' ? <p>{online} of 2 connected</p> : dev && <><LinkLine d={dev} /><Batt d={dev} /></>}</div>
+          <div className={dev ? 'title' : 'stacked'}><h1>{titles[page]}</h1>{page === 'home' ? <p>{online} of 2 connected{st.hands_off ? ', running on their own memory' : ''}</p> : dev && <><LinkLine d={dev} /><Batt d={dev} /></>}</div>
         </div>
         <div className="grow" />
         {cfg.auto_switch && st.exe && <span className="exe hint">In front: {st.exe}</span>}
@@ -96,6 +102,7 @@ export default function App() {
         {page === 'profiles' && <ProfilesPage {...ctx} />}
         {page === 'settings' && <SettingsPage {...ctx} />}
       </main>
+      {(models.mouse || models.keyboard) && <Stage3D mouseColor={finish(cfg, st)} mouseHere={st.mouse.connected && !st.hands_off} kbHere={st.keyboard.connected && !st.hands_off} layout={boot.layout} bank={st.bank} recording={st.recording} pressed={st.pressed} />}
       <div aria-live="polite">{toast && <div className={'toast' + (toast.bad ? ' bad' : '')}>{toast.text}</div>}</div>
     </div>
   );
@@ -109,10 +116,95 @@ function LinkLine({ d }: { d: Device }) {
 
 /** Mouse finish: the setting, or what the mouse reported, or grey. */
 const finish = (cfg: Config, st: AppState): MouseColor => cfg.mouse_color === 'graphite' || cfg.mouse_color === 'midgrey' ? cfg.mouse_color : st.mouse_color === 'graphite' ? 'graphite' : 'midgrey';
-const HOMEVIEW = { target: [0.004, 0.02, 0.004] as [number, number, number], az: 145, el: 42, dist: 0.25 };
+// Camera on Home: the whole desk, and where it flies when a quick card is in use.
+const HOME: Record<'all' | 'light' | 'gkeys' | 'mouse' | 'status', View> = {
+  all: { target: [0.1, 0.0, 0.03], az: 0, el: 88, dist: 1.02 },
+  light: { target: kbPoint(11.9, 3.6, 0.0), az: 0, el: 62, dist: 0.6 },
+  gkeys: { target: kbPoint(1.6, 4.3, 0.0), az: -30, el: 50, dist: 0.3 },
+  mouse: mouseView({ target: [0.003, 0.015, 0.004], az: 150, el: 48, dist: 0.3 }),
+  status: { target: [0.1, 0.0, 0.03], az: 0, el: 88, dist: 1.02 },
+};
+const lightName = (l: Lighting) => {
+  const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : l.game === 'eve' ? ' + EVE events' : '';
+  return l.mode === 'keys' ? 'Custom colours' + layer : l.mode === 'effect' ? EFFECTS.find(e => e[0] === l.effect)?.[1] + layer : l.mode === 'onboard' ? 'Keyboard memory' : 'Off';
+};
+const devLine = (d: Device) => !d.connected ? 'Asleep or out of range' : d.battery ? `${d.link}, ${d.battery.charging && d.battery.percent === 0 ? 'charging' : d.battery.percent + '%'}` : d.link;
 
-function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
-  const has3d = useHasModel();
+function HomePage(c: Ctx) {
+  const { boot, cfg, st, profile, bank, go, edit, editBank, editProfile } = c;
+  const models = useModels();
+  const [focus, setFocus] = useState<keyof typeof HOME>('all');
+  const t = useRef<number>();
+  if (models.mouse === false && models.keyboard === false) return <HomeCards {...c} />;
+  // Using a card (a click or the keyboard inside it) sends the camera to what it controls;
+  // leaving the card sends it back over the desk. Hovering alone moves nothing.
+  const aim = (f: keyof typeof HOME) => ({
+    onPointerDown: () => { clearTimeout(t.current); setFocus(f); },
+    onFocus: () => { clearTimeout(t.current); setFocus(f); },
+    onPointerLeave: () => { clearTimeout(t.current); t.current = window.setTimeout(() => setFocus('all'), 700); },
+    onBlur: (e: React.FocusEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { clearTimeout(t.current); t.current = window.setTimeout(() => setFocus('all'), 700); } },
+  });
+  const l = bank.lighting, m = profile.mouse;
+  const setMouse = (f: (m: MouseCfg) => void) => editProfile(p => f(p.mouse));
+  const all = items(boot, cfg);
+  const favs = all.filter(i => cfg.favorites.includes(i.id));
+  const looks = [...favs, ...all.filter(i => i.kind === 'animated' && !favs.includes(i))].slice(0, 6);
+  const isOn = (v: Lighting) => v.mode === l.mode && (v.mode === 'keys' ? JSON.stringify(v.keys) === JSON.stringify(l.keys) : v.effect === l.effect && (v.overlay ?? null) === (l.overlay ?? null));
+  const labels: Spot[] = [
+    { id: 'keyboard', on: 'world', at: kbPoint(0.2, 0.2, 0.02), side: 'l', title: 'G915', lines: [devLine(st.keyboard)], icon: <KbIcon size={15} /> },
+    { id: 'mouse', at: [0.0, 0.04, 0.03], side: 'r', title: 'MX Master 3', lines: [devLine(st.mouse)], icon: <MousePointerClick size={15} /> },
+  ];
+  return (
+    <div className="home scroll">
+      <div className="home-stage">
+        <StageSlot view={HOME[focus]} lit={focus === 'all' || focus === 'status'} spots={focus === 'all' ? labels : []} onPick={id => go(id as Page)} onDevice={d => go(d)} />
+        <div className="home-top">
+          {st.hands_off
+            ? <button className="btn primary" onClick={() => invoke('set_hands_off', { on: false })}><Power size={14} /> Take control</button>
+            : <Confirm ask="Hand both devices back to their own memory?" onYes={() => invoke('set_hands_off', { on: true })}><Unplug size={14} /> Release devices</Confirm>}
+        </div>
+        <p className="stage-hint">Click a device to set it up.</p>
+      </div>
+      <div className="qcards">
+        <section className="card qcard" {...aim('light')}>
+          <header><Lightbulb size={17} /><h2>Lighting</h2><button className="link" onClick={() => go('keyboard', { tab: 'light' })}>All lighting <ChevronRight size={14} /></button></header>
+          <p className="now">{st.lights_off ? 'Switched off' : st.phase === 'off' ? 'Asleep' : st.phase === 'dim' ? `${lightName(l)}, dimmed` : lightName(l)}</p>
+          <Segments wide label="Lighting source" value={l.mode} onChange={v => editBank(b => { b.lighting.mode = v; })} options={[['keys', 'Colours'], ['effect', 'Animation'], ['onboard', 'Keyboard'], ['off', 'Off']]} />
+          <div className="looks">{looks.map(it => <button key={it.id} className={'chip' + (isOn(it.look) ? ' on' : '')} aria-pressed={isOn(it.look)} onClick={() => editBank(b => applyLook(b.lighting, it.look))}>{it.name}</button>)}</div>
+          <Slider label="Brightness" unit="%" value={cfg.brightness} min={1} max={100} onChange={v => edit(x => { x.brightness = v; })} />
+        </section>
+        <section className="card qcard" {...aim('gkeys')}>
+          <header><Gamepad2 size={17} /><h2>G-keys</h2><Segments label="M bank" value={String(st.bank)} options={[['0', 'M1'], ['1', 'M2'], ['2', 'M3']]} onChange={b => invoke('set_bank', { bank: +b })} /></header>
+          <div className="glist">{bank.gkeys.map((g, i) => (
+            <button key={i} className={st.pressed.includes('g' + (i + 1)) ? 'down' : ''} onClick={() => go('keyboard', { tab: 'gkeys', g: i })}>
+              <kbd>G{i + 1}</kbd><span>{g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}</span><ChevronRight size={14} />
+            </button>
+          ))}</div>
+        </section>
+        <section className="card qcard" {...aim('mouse')}>
+          <header><MousePointerClick size={17} /><h2>Mouse</h2><button className="link" onClick={() => go('mouse')}>All buttons <ChevronRight size={14} /></button></header>
+          <DpiSlider label="Pointer speed" value={m.dpi} range={st.dpi_range} onChange={v => setMouse(x => { x.dpi = v; })} />
+          <Segments wide label="Wheel mode" value={m.ratchet ? 'r' : 'f'} options={[['r', 'Ratchet'], ['f', 'Free spin']]} onChange={v => setMouse(x => { x.ratchet = v === 'r'; })} />
+          <Select label="Thumb wheel" value={m.thumb} options={THUMB} onChange={v => setMouse(x => { x.thumb = v; })} />
+        </section>
+        <section className="card qcard" {...aim('status')}>
+          <header><Radio size={17} /><h2>Status</h2></header>
+          <dl className="facts bare status">
+            <div><dt>Profile</dt><dd>{profile.name}{cfg.auto_switch && st.exe ? <small>{st.exe} in front</small> : null}</dd></div>
+            <div><dt>G915</dt><dd>{devLine(st.keyboard)}</dd></div>
+            <div><dt>MX Master 3</dt><dd>{devLine(st.mouse)}</dd></div>
+            <div><dt>Pointer</dt><dd>{st.dpi} DPI, {st.ratchet ? (m.smartshift ? 'SmartShift' : 'ratchet') : 'free spin'}</dd></div>
+            <div><dt>Lights</dt><dd>{st.lights_off ? 'Off' : st.phase === 'awake' ? `On, ${cfg.brightness}%` : st.phase === 'dim' ? 'Dimmed' : 'Asleep'}</dd></div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** Home without the 3D files: the drawn devices in cards. */
+function HomeCards({ boot, cfg, st, profile, bank, go }: Ctx) {
+  const has3d = false;
   const l = bank.lighting;
   const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : l.game === 'eve' ? ' + EVE events' : '';
   const light = l.mode === 'keys' ? 'Custom colours' + layer : l.mode === 'effect' ? EFFECTS.find(e => e[0] === l.effect)?.[1] + layer : l.mode === 'onboard' ? 'Keyboard memory' : 'Off';
@@ -136,9 +228,7 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
           <div><dt>Lighting</dt><dd>{st.lights_off ? 'Switched off' : st.phase === 'off' ? 'Asleep' : st.phase === 'dim' ? `${light}, dimmed` : light}</dd></div>
           {bank.gkeys.map((g, i) => <div key={i}><dt>G{i + 1}</dt><dd>{g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}</dd></div>)}
         </>)}
-        {device(st.mouse, 'mouse', 'MX Master 3', 'Mouse', has3d
-          ? <Mouse3D color={finish(cfg, st)} view={HOMEVIEW} present={st.mouse.connected && !st.hands_off} idle interactive={false} />
-          : <Mouse buttons={profile.mouse.buttons} thumb="" pressed={st.pressed} profiles={cfg.profiles} />, <>
+        {device(st.mouse, 'mouse', 'MX Master 3', 'Mouse', has3d ? null : <Mouse buttons={profile.mouse.buttons} thumb="" pressed={st.pressed} profiles={cfg.profiles} />, <>
           <div><dt>Pointer</dt><dd>{st.dpi} DPI</dd></div>
           <div><dt>Wheel</dt><dd>{st.ratchet ? (profile.mouse.smartshift ? 'SmartShift' : 'Ratchet') : 'Free spin'}</dd></div>
           <div><dt>Thumb wheel</dt><dd>{thumbName(profile.mouse.thumb)}</dd></div>
@@ -152,25 +242,118 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
 const GROUPS: [string, (k: Key) => boolean][] = [['All', () => true], ['Letters', k => k.group === 'alpha'], ['Numbers', k => k.group === 'num'], ['F row', k => k.group === 'fn'], ['Modifiers', k => k.group === 'mod'], ['WASD', k => ['w', 'a', 's', 'd'].includes(k.id)], ['Arrows', k => k.group === 'arrow'], ['Navigation', k => k.group === 'nav'], ['Numpad', k => k.group === 'pad'], ['G-keys', k => k.group === 'g'], ['Media', k => k.group === 'media'], ['Logo', k => k.group === 'logo']];
 const SWATCHES: Rgb[] = [[255, 255, 255], [255, 0, 0], [255, 90, 0], [255, 180, 0], [225, 255, 0], [0, 255, 40], [0, 215, 255], [0, 110, 255], [110, 30, 255], [255, 20, 140], [0, 0, 0]];
 
+// Camera on the keyboard page.
+const KB: Record<'top' | 'hero' | 'g', View> = {
+  top: { target: kbPoint(11.9, 3.7, 0.0), az: 0, el: 68, dist: 0.47 },
+  hero: { target: kbPoint(12, 3.4, 0.0), az: -18, el: 34, dist: 0.62 },
+  g: { target: kbPoint(4.6, 3.4, 0.0), az: 0, el: 64, dist: 0.36 },
+};
+/** Leans towards a key without losing the rest of the board. */
+function nearKey(k: Key | undefined): View {
+  if (!k) return KB.top;
+  const p = kbPoint(k.x + k.w / 2, k.y + k.h / 2, 0.0), t = KB.top.target;
+  return { target: t.map((v, i) => v + (p[i] - v) * 0.45) as V3, az: (12 - k.x) * 0.6, el: 60, dist: 0.46 };
+}
+/** M1-M3 on the 3D board switch banks; anything else goes to the page. */
+const bankOr = (f: (id: string, drag: boolean) => void) => (id: string, drag: boolean) => { const m = /^m([123])$/.exec(id); if (m) { if (!drag) invoke('set_bank', { bank: +m[1] - 1 }); } else if (id !== 'mr') f(id, drag); };
+
+type KTab = 'light' | 'gkeys' | 'remap' | 'game' | 'onboard' | 'device';
 function KeyboardPage(c: Ctx) {
-  const [tab, setTab] = useState<'light' | 'gkeys' | 'remap' | 'onboard'>('light');
+  const three = !!useModels().keyboard;
+  const [tab, setTab] = useState<KTab>((c.intent?.tab as KTab) ?? 'light');
   return (
     <div className="detail">
-      <Rail value={tab} onChange={setTab} items={[['light', 'Lighting', Lightbulb], ['gkeys', 'G-keys', Gamepad2], ['remap', 'Remap keys', Repeat2], ['onboard', 'On the keyboard', Cpu]]} />
+      <Rail value={tab} onChange={setTab} items={[['light', 'Lighting', Lightbulb], ['gkeys', 'G-keys', Gamepad2], ['remap', 'Remap keys', Repeat2], ['game', 'Game mode', Joystick], ['onboard', 'On the keyboard', Cpu], ['device', 'Keyboard settings', Cog]]} />
       <div className="scroll" key={tab}><div className="page">
-        {tab === 'light' && <LightTab {...c} />}
-        {tab === 'gkeys' && <GTab {...c} />}
-        {tab === 'remap' && <RemapTab {...c} />}
+        {tab === 'light' && <LightTab {...c} three={three} />}
+        {tab === 'gkeys' && <GTab {...c} three={three} />}
+        {tab === 'remap' && <RemapTab {...c} three={three} />}
+        {tab === 'game' && <GameTab {...c} three={three} />}
         {tab === 'onboard' && <MemoryTab {...c} />}
+        {tab === 'device' && <KbSettings {...c} three={three} />}
       </div></div>
     </div>
   );
 }
+
+function KbSettings({ cfg, st, edit, three }: Ctx & { three: boolean }) {
+  return (
+    <>
+      {three && <StageSlot className="kbslot" view={KB.hero} />}
+      <div className={'cols' + (three ? ' under' : '')}>
+        <div className="stack">
+          <Card title="Lights when idle" icon={Moon}>
+            <Select label="Dim after" value={String(cfg.sleep.dim_secs)} options={times(cfg.sleep.dim_secs)} onChange={v => edit(c => { c.sleep.dim_secs = +v; })} />
+            <Slider label="Dim to" unit="%" min={5} max={90} value={cfg.sleep.dim_level} onChange={v => edit(c => { c.sleep.dim_level = v; })} />
+            <Select label="Off after" value={String(cfg.sleep.off_secs)} options={times(cfg.sleep.off_secs)} onChange={v => edit(c => { c.sleep.off_secs = +v; })} />
+            <Select label="Going off" value={cfg.sleep.off_anim} options={[['crt', 'Old TV'], ['fade', 'Fade']]} onChange={v => edit(c => { c.sleep.off_anim = v; })} />
+            <button className="btn" disabled={!st.keyboard.connected} onClick={() => invoke('preview_off')}>Preview off and wake</button>
+          </Card>
+        </div>
+        <div className="stack">
+          <Card title="Brightness" icon={Lightbulb}><Slider label="All lighting" unit="%" value={cfg.brightness} min={1} max={100} onChange={v => edit(x => { x.brightness = v; })} /><p className="hint">The brightness key on the keyboard changes this too.</p></Card>
+          <About d={st.keyboard} rows={[['Lighting frames', `${st.fps} per second`]]} />
+        </div>
+      </div>
+    </>
+  );
+}
+/** Battery, link and firmware of one device, as G HUB shows them. */
+function About({ d, rows }: { d: Device; rows: [string, string][] }) {
+  const b = d.battery;
+  return (
+    <Card title="Device" icon={Cpu}>
+      <dl className="facts bare">
+        <div><dt>Battery</dt><dd>{!d.connected ? 'Not connected' : b ? (b.charging && b.percent === 0 ? 'Charging' : `${b.percent}%${b.charging ? ', charging' : ''}`) : 'Not reported'}</dd></div>
+        <div><dt>Connection</dt><dd>{d.connected ? d.link : 'Asleep or out of range'}</dd></div>
+        <div><dt>Firmware</dt><dd>{d.firmware ?? (d.connected ? 'Not reported' : 'Unknown')}</dd></div>
+        {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <button className="btn" onClick={() => invoke('reconnect')}><RefreshCw size={14} /> Reconnect</button>
+    </Card>
+  );
+}
+
+/** Keys the G915 can turn off itself (HID usages it accepts in 4522). */
+const gameable = (k: Key) => (k.led >= 0x01 && k.led <= 0x62) || (k.led >= 0x68 && k.led <= 0x6f);
+const GAME_DEFAULT = ['lwin', 'rwin', 'menu'];
+function GameTab({ boot, st, profile, editProfile, three }: Ctx & { three: boolean }) {
+  const keys = profile.game_keys ?? GAME_DEFAULT;
+  const ok = (id: string) => boot.layout.some(k => k.id === id && gameable(k));
+  const toggle = (id: string) => editProfile(p => {
+    const cur = p.game_keys ?? GAME_DEFAULT;
+    p.game_keys = cur.includes(id) ? cur.filter(x => x !== id) : cur.length >= 16 ? cur : [...cur, id];
+  });
+  const colors = useMemo(() => Object.fromEntries(boot.layout.map(k => [k.id, (keys.includes(k.id) ? [255, 40, 24] : gameable(k) ? [60, 66, 78] : [0, 0, 0]) as Rgb])), [boot.layout, keys]);
+  return (
+    <>
+      {three
+        ? <StageSlot className="kbslot" view={KB.top} keyColors={colors} onKey={bankOr((id, d) => { if (!d) toggle(id); })} usable={ok} />
+        : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} colors={colors} filter={gameable} onKey={(k, d) => { if (!d) toggle(k.id); }} />}
+      <div className="cols under">
+        <Card title="Game mode" icon={Joystick}>
+          <p className="hint">Pick the keys you do not want to hit by accident while gaming. The game mode button on the keyboard (the joystick, next to the Bluetooth button) turns them off; press it again to bring them back. The keyboard does this itself, so it works in every game.</p>
+          <div className="gamelist">{keys.length ? keys.map(k => <button key={k} className="btn on" title="Keep this key working" onClick={() => toggle(k)}>{keyName(k)} <X size={13} /></button>) : <span className="hint">No keys chosen yet.</span>}</div>
+          <div className="inline gap"><span className="hint">{keys.length} of 16 keys, in the {profile.name} profile.</span><button className="btn" onClick={() => editProfile(p => { p.game_keys = [...GAME_DEFAULT]; })}>Restore default</button></div>
+        </Card>
+        <Card title="How it works" icon={Gamepad2}>
+          <dl className="facts bare">
+            <div><dt>Red keys</dt><dd>Turned off in game mode</dd></div>
+            <div><dt>Grey keys</dt><dd>Click to add them</dd></div>
+            <div><dt>Dark keys</dt><dd>The keyboard cannot turn these off</dd></div>
+          </dl>
+          <p className="hint gap">Remap keys has a second list, Ignored keys, which works all the time while a profile is active.</p>
+        </Card>
+      </div>
+    </>
+  );
+}
+
 function Rail<T extends string>({ value, items, onChange }: { value: T; items: [T, string, LucideIcon][]; onChange: (v: T) => void }) {
   return <nav className="rail" aria-label="Section">{items.map(([v, n, I]) => <button key={v} className={v === value ? 'on' : ''} aria-current={v === value ? 'page' : undefined} onClick={() => onChange(v)}><I size={17} />{n}</button>)}</nav>;
 }
 
-function LightTab({ boot, cfg, st, bank, edit, editBank, fail }: Ctx) {
+function LightTab({ boot, cfg, st, bank, edit, editBank, fail, three }: Ctx & { three: boolean }) {
   const l = bank.lighting;
   const [brush, setBrush] = useState<Rgb>([0, 215, 255]);
   const undo = useRef<Record<string, Rgb>[]>([]);
@@ -182,8 +365,10 @@ function LightTab({ boot, cfg, st, bank, edit, editBank, fail }: Ctx) {
   const fx = EFFECTS.find(e => e[0] === l.effect)!;
   return (
     <>
-      <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live colors={l.mode === 'keys' ? l.keys : undefined} onBank={b => invoke('set_bank', { bank: b })}
-        onKey={l.mode === 'keys' ? (k, drag) => { if (!drag) remember(); apply([k.id]); } : undefined} />
+      {three
+        ? <StageSlot className="kbslot" view={KB.top} keyColors={l.mode === 'keys' ? l.keys : null} onKey={bankOr(l.mode === 'keys' ? (id, drag) => { if (!drag) remember(); apply([id]); } : () => {})} usable={id => l.mode === 'keys' && boot.layout.some(k => k.id === id)} />
+        : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live colors={l.mode === 'keys' ? l.keys : undefined} onBank={b => invoke('set_bank', { bank: b })}
+          onKey={l.mode === 'keys' ? (k, drag) => { if (!drag) remember(); apply([k.id]); } : undefined} />}
       <div className="lightcols">
         <div className="stack tune"><Card>
           <Segments wide label="Lighting source" value={l.mode} onChange={m => set(x => { x.mode = m; })} options={[['keys', 'Colours'], ['effect', 'Animation'], ['onboard', 'Keyboard'], ['off', 'Off']]} />
@@ -224,13 +409,16 @@ function LightTab({ boot, cfg, st, bank, edit, editBank, fail }: Ctx) {
   );
 }
 
-function GTab({ boot, cfg, st, bank, editBank }: Ctx) {
-  const [g, setG] = useState(0);
+function GTab({ boot, cfg, st, bank, editBank, intent, three }: Ctx & { three: boolean }) {
+  const [g, setG] = useState(intent?.g ?? 0);
   useEffect(() => { const p = st.pressed.find(x => /^g\d$/.test(x)); if (p) setG(+p[1] - 1); }, [st.pressed]);
   const marks = useMemo(() => Object.fromEntries(bank.gkeys.map((a, i) => ['g' + (i + 1), a])), [bank.gkeys]);
   return (
     <>
-      <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live selected={['g' + (g + 1)]} marks={marks} filter={k => k.group === 'g'} onKey={k => setG(+k.id[1] - 1)} onBank={b => invoke('set_bank', { bank: b })} />
+      {three
+        ? <StageSlot className="kbslot" view={KB.g} selected={'g' + (g + 1)} onPick={id => setG(+id[1] - 1)} onKey={bankOr(id => setG(+id[1] - 1))} usable={id => /^g\d$/.test(id) || /^m[123]$/.test(id)} marked={['g' + (g + 1)]}
+          spots={bank.gkeys.map((a, i) => ({ id: 'g' + (i + 1), key: 'g' + (i + 1), side: 'l' as const, title: 'G' + (i + 1), lines: [a.type === 'default' ? 'Nothing' : describe(a, cfg.profiles)] }))} />
+        : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live selected={['g' + (g + 1)]} marks={marks} filter={k => k.group === 'g'} onKey={k => setG(+k.id[1] - 1)} onBank={b => invoke('set_bank', { bank: b })} />}
       <div className="cols under">
         <Card title={`M${st.bank + 1} assignments`} icon={Gamepad2}>
           <div className="list">{bank.gkeys.map((a, i) => <button key={i} className={i === g ? 'on' : ''} aria-pressed={i === g} onClick={() => setG(i)}><b>G{i + 1}</b><span>{a.type === 'default' ? 'Nothing' : describe(a, cfg.profiles)}</span></button>)}</div>
@@ -243,12 +431,14 @@ function GTab({ boot, cfg, st, bank, editBank }: Ctx) {
 }
 
 const HWKEYS = ['lwin', 'rwin', 'menu', 'caps', 'ins', 'numlk', 'scrlk'];
-function RemapTab({ boot, cfg, st, bank, profile, editBank, editProfile }: Ctx) {
+function RemapTab({ boot, cfg, st, bank, profile, editBank, editProfile, three }: Ctx & { three: boolean }) {
   const [sel, setSel] = useState('caps');
   const list = Object.entries(bank.remaps).filter(([, a]) => a.type !== 'default');
   return (
     <>
-      <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live selected={[sel]} marks={bank.remaps} filter={k => k.scan !== 0} onKey={(k, d) => { if (!d) setSel(k.id); }} onBank={b => invoke('set_bank', { bank: b })} />
+      {three
+        ? <StageSlot className="kbslot" view={nearKey(boot.layout.find(k => k.id === sel))} onKey={bankOr((id, d) => { if (!d) setSel(id); })} usable={id => boot.layout.some(k => k.id === id && k.scan !== 0) || /^m[123]$/.test(id)} marked={[sel]} />
+        : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live selected={[sel]} marks={bank.remaps} filter={k => k.scan !== 0} onKey={(k, d) => { if (!d) setSel(k.id); }} onBank={b => invoke('set_bank', { bank: b })} />}
       <div className="cols under">
         <Card title={`${keyName(sel)} on M${st.bank + 1}`} icon={Repeat2}>
           <ActionEditor key={`${st.profile}${st.bank}${sel}`} kind="key" boot={boot} profiles={cfg.profiles} value={bank.remaps[sel] ?? { type: 'default' }} onChange={a => editBank(b => { if (a.type === 'default') delete b.remaps[sel]; else b.remaps[sel] = a; })} />
@@ -324,11 +514,11 @@ function MemoryTab({ boot, st, fail }: Ctx) {
   );
 }
 
-function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
-  const [tab, setTab] = useState<'buttons' | 'pointer'>('buttons');
+function MousePage({ boot, cfg, st, profile, edit, editProfile, intent }: Ctx) {
+  const [tab, setTab] = useState<'buttons' | 'pointer' | 'device'>((intent?.tab as 'buttons') ?? 'buttons');
   const [sel, setSel] = useState('gesture');
   const [focus, setFocus] = useState<string | null>(null);
-  const has3d = useHasModel();
+  const has3d = !!useModels().mouse;
   const m = profile.mouse;
   const set = (f: (m: MouseCfg) => void) => editProfile(p => f(p.mouse));
   useEffect(() => { if (has3d) return; const p = st.pressed.find(x => PARTS[x]); if (p) setSel(p); }, [st.pressed, has3d]);
@@ -351,9 +541,17 @@ function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
       <Toggle label="Reverse main wheel" value={m.wheel_invert} onChange={v => set(x => { x.wheel_invert = v; })} />
     </>
   );
-  const rail = <Rail value={tab} onChange={setTab} items={[['buttons', 'Buttons', MousePointerClick], ['pointer', 'Point and scroll', Gauge]]} />;
+  const rail = <Rail value={tab} onChange={setTab} items={[['buttons', 'Buttons', MousePointerClick], ['pointer', 'Point and scroll', Gauge], ['device', 'Mouse settings', Cog]]} />;
+  const settings = (
+    <>
+      <Card title="Look" icon={Palette}>
+        <div className="field"><b>Colour of the mouse</b><Segments wide label="Mouse colour" value={cfg.mouse_color ?? 'auto'} options={[['auto', st.mouse_color ? `Auto (${st.mouse_color === 'graphite' ? 'Graphite' : 'Mid Grey'})` : 'Auto'], ['midgrey', 'Mid Grey'], ['graphite', 'Graphite']]} onChange={v => edit(c => { c.mouse_color = v as Config['mouse_color']; })} /></div>
+        <p className="hint">Auto uses the colour the mouse reports about itself.</p>
+      </Card>
+      <About d={st.mouse} rows={[['Pointer range', `${st.dpi_range[0]} to ${st.dpi_range[1]} DPI, every ${st.dpi_range[2]}`]]} />
+    </>
+  );
   if (has3d) {
-    const color: MouseColor = finish(cfg, st);
     const pick = (id: string) => { setFocus(id); if (tab === 'buttons') setSel(id); };
     const spots: Spot[] = tab === 'buttons'
       ? (['middle', 'shift', 'thumb', 'forward', 'back', 'gesture'] as const).map(id => ({
@@ -365,8 +563,8 @@ function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
         { id: 'thumb', at: ANCHORS.thumb, side: 'l', title: 'Thumb wheel', lines: [thumbName(m.thumb), m.thumb === 'native' ? 'Windows default' : `Speed ${m.thumb_speed}x${m.thumb_invert ? ', reversed' : ''}`] },
         { id: 'pointer', at: ANCHORS.pointer, side: 'r', title: 'Pointer speed', lines: [`${m.dpi} DPI`] },
       ];
-    const cur = focus;
-    const view = cur ? closeView(cur) : tab === 'buttons' ? OVERVIEW : TOPVIEW;
+    const cur = tab === 'device' ? null : focus;
+    const view = cur ? closeView(cur) : tab === 'buttons' ? OVERVIEW : tab === 'device' ? { ...OVERVIEW, az: 205, el: 24, dist: 0.34 } : TOPVIEW;
     const ps: Record<string, [string, string, React.ReactNode]> = {
       wheel: ['Scroll wheel', 'MagSpeed wheel on top', wheel],
       thumb: ['Thumb wheel', 'The steel wheel on the side', thumb],
@@ -377,12 +575,12 @@ function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
         {rail}
         <div className="bench studio">
           <div className="stage3d">
-            <Mouse3D color={color} view={view} spots={spots} selected={cur ?? undefined} pressed={st.pressed} onPick={pick} />
+            <StageSlot view={mouseView(view)} spots={tab === 'device' ? [] : spots} selected={cur ?? undefined} onPick={pick} />
             {cur && <button className="btn overview" onClick={() => setFocus(null)}><ArrowLeft size={14} /> Whole mouse</button>}
-            <p className="stage-hint">Drag to turn it, double-click to straighten it.</p>
+            <p className="stage-hint">Click a button on the mouse or a label.</p>
           </div>
           <section className="scroll inspect">
-            {tab === 'buttons' ? (cur ? <>
+            {tab === 'device' ? <div className="stack">{settings}</div> : tab === 'buttons' ? (cur ? <>
               <h2>{PARTS[cur].name}</h2>
               <p className="hint">{PARTS[cur].hint}</p>
               {cur === 'thumb' ? thumb : <ActionEditor key={st.profile + cur} kind={cur === 'gesture' ? 'gesture' : 'button'} boot={boot} profiles={cfg.profiles} value={m.buttons[cur] ?? { type: 'default' }} onChange={a => set(x => { x.buttons[cur] = a; })} />}
@@ -396,7 +594,7 @@ function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
   return (
     <div className="detail">
       {rail}
-      {tab === 'buttons' ? (
+      {tab === 'device' ? <div className="scroll"><div className="page cols"><div className="stack">{settings}</div></div></div> : tab === 'buttons' ? (
         <div className="bench">
           <div className="scroll stage"><Mouse buttons={m.buttons} thumb={thumbName(m.thumb)} selected={sel} pressed={st.pressed} profiles={cfg.profiles} onPick={setSel} /></div>
           <section className="scroll inspect">
@@ -474,14 +672,7 @@ function SettingsPage({ boot, cfg, st, edit, fail }: Ctx) {
     <div className="scroll"><div className="page cols">
       <div className="stack"><Card title="Appearance" icon={Palette}>
         <Segments wide label="Theme" value={cfg.theme} options={[['light', 'Light'], ['dark', 'Dark']]} onChange={v => edit(c => { c.theme = v; })} />
-        <div className="field"><b>Mouse colour</b><Segments wide label="Mouse colour" value={cfg.mouse_color ?? 'auto'} options={[['auto', st.mouse_color ? `Auto (${st.mouse_color === 'graphite' ? 'Graphite' : 'Mid Grey'})` : 'Auto'], ['midgrey', 'Mid Grey'], ['graphite', 'Graphite']]} onChange={v => edit(c => { c.mouse_color = v as Config['mouse_color']; })} /></div>
-        </Card><Card title="Keyboard lights when idle" icon={Moon}>
-        
-        <Select label="Dim after" value={String(cfg.sleep.dim_secs)} options={times(cfg.sleep.dim_secs)} onChange={v => edit(c => { c.sleep.dim_secs = +v; })} />
-        <Slider label="Dim to" unit="%" min={5} max={90} value={cfg.sleep.dim_level} onChange={v => edit(c => { c.sleep.dim_level = v; })} />
-        <Select label="Off after" value={String(cfg.sleep.off_secs)} options={times(cfg.sleep.off_secs)} onChange={v => edit(c => { c.sleep.off_secs = +v; })} />
-        <Select label="Going off" value={cfg.sleep.off_anim} options={[['crt', 'Old TV'], ['fade', 'Fade']]} onChange={v => edit(c => { c.sleep.off_anim = v; })} />
-        <button className="btn" disabled={!st.keyboard.connected} onClick={() => invoke('preview_off')}>Preview off and wake</button>
+        <p className="hint">Each device has its own settings on its page: idle lights under G915, the mouse colour under MX Master 3.</p>
         </Card><Card title="App" icon={Power}>
         <Toggle label="Start with Windows" hint="In the tray" value={auto} onChange={v => invoke('set_autostart', { on: v }).then(() => setAuto(v)).catch(fail)} />
         <Toggle label="Always start in the tray" value={cfg.start_hidden} onChange={v => edit(c => { c.start_hidden = v; })} />

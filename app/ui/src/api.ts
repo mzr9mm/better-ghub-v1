@@ -1,11 +1,12 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { quickName } from './quick';
+import { itemName } from './assign';
 
 export type Rgb = [number, number, number];
 export type Step = { t: 'down' | 'up'; key: string } | { t: 'delay'; ms: number } | { t: 'text'; text: string };
 export type Action =
-  | { type: 'default' } | { type: 'disabled' } | { type: 'wheelMode' } | { type: 'lightsToggle' }
+  | { type: 'default' } | { type: 'disabled' } | { type: 'wheelMode' } | { type: 'lightsToggle' } | { type: 'micMute' }
   | { type: 'keys'; keys: string[] }
   | { type: 'macro'; steps: Step[]; repeat: 'once' | 'hold' | 'toggle' }
   | { type: 'text'; text: string }
@@ -23,7 +24,7 @@ export interface MouseCfg {
   dpi: number; ratchet: boolean; smartshift: boolean; threshold: number; wheel_invert: boolean;
   thumb: string; thumb_speed: number; thumb_invert: boolean; thumb_left: Action; thumb_right: Action; buttons: Record<string, Action>;
 }
-export interface Profile { id: string; name: string; apps: string[]; banks: Bank[]; mouse: MouseCfg; disabled_keys: string[] }
+export interface Profile { id: string; name: string; apps: string[]; banks: Bank[]; mouse: MouseCfg; disabled_keys: string[]; game_keys?: string[] }
 export interface Config {
   theme: string; auto_switch: boolean; start_hidden: boolean; brightness: number;
   sleep: { dim_secs: number; dim_level: number; off_secs: number; off_anim: string };
@@ -31,7 +32,7 @@ export interface Config {
   mouse_color: 'auto' | 'midgrey' | 'graphite';
 }
 export interface Battery { percent: number; charging: boolean; detail: string }
-export interface Device { connected: boolean; name: string; link: string; battery: Battery | null }
+export interface Device { connected: boolean; name: string; link: string; battery: Battery | null; firmware?: string | null }
 export interface AppState {
   keyboard: Device; mouse: Device; profile: string; bank: number; exe: string; phase: 'awake' | 'dim' | 'off'; dpi: number; ratchet: boolean;
   lights_off: boolean; hands_off: boolean; recording: boolean; ghub: boolean; options: boolean; fps: number; notice: string; notice_id: number; pressed: string[];
@@ -94,7 +95,7 @@ export function keyName(id: string): string {
 }
 export function describe(a: Action | undefined, profiles: Profile[] = []): string {
   if (!a) return 'Default';
-  const q = quickName(a);
+  const q = itemName(a) ?? quickName(a);
   if (q) return q;
   switch (a.type) {
     case 'default': return 'Default';
@@ -111,6 +112,7 @@ export function describe(a: Action | undefined, profiles: Profile[] = []): strin
     case 'dpiShift': return `Hold for ${a.dpi} DPI`;
     case 'wheelMode': return 'Ratchet / free spin';
     case 'lightsToggle': return 'Lights on / off';
+    case 'micMute': return 'Microphone mute';
     case 'gesture': return 'Gestures';
   }
 }

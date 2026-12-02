@@ -31,6 +31,7 @@ pub struct DeviceState {
     pub name: String,
     pub link: String,
     pub battery: Option<Battery>,
+    pub firmware: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -211,7 +212,7 @@ impl Engine {
         let (ms, kb, bright) = {
             let old = self.cfg.read().unwrap();
             let (o, n) = (old.profile(&id), new.profile(&id));
-            (o.mouse != n.mouse, o.disabled_keys != n.disabled_keys || old.brightness != new.brightness, old.brightness != new.brightness)
+            (o.mouse != n.mouse, o.game_keys != n.game_keys || old.brightness != new.brightness, old.brightness != new.brightness)
         };
         let gone = !new.profiles.iter().any(|p| p.id == id);
         let fallback = new.profiles[0].id.clone();
@@ -391,9 +392,9 @@ impl Engine {
                 }
                 if self.kb_apply.swap(false, SeqCst) {
                     let s = self.state();
-                    let (dis, br) = { let c = self.cfg.read().unwrap(); (c.profile(&s.profile).disabled_keys.clone(), c.brightness) };
-                    if !dis.is_empty() { self.log(format!("Keyboard ignores: {}", dis.join(" "))); }
-                    for (what, r) in [("bank light", k.set_bank_led(s.bank)), ("disabled keys", k.set_disabled(&dis)), ("brightness", if br > 0 && self.kb_bright.swap(false, SeqCst) { k.set_brightness(br) } else { Ok(()) })] {
+                    let (dis, br) = { let c = self.cfg.read().unwrap(); (c.profile(&s.profile).game_keys.clone(), c.brightness) };
+                    if !dis.is_empty() { self.log(format!("Game mode turns off: {}", dis.join(" "))); }
+                    for (what, r) in [("bank light", k.set_bank_led(s.bank)), ("game mode keys", k.set_disabled(&dis)), ("brightness", if br > 0 && self.kb_bright.swap(false, SeqCst) { k.set_brightness(br) } else { Ok(()) })] {
                         if let Err(e) = r { self.log(format!("Keyboard {what}: {e}")); }
                     }
                 }
@@ -450,6 +451,7 @@ impl Engine {
             };
             let k = Arc::new(k);
             let b = k.battery();
+            let fw = k.firmware();
             let list: Vec<String> = k.features().iter().map(|(id, i)| format!("{id:04X}@{i}")).collect();
             self.log(format!("Keyboard connected: {}", list.join(" ")));
             if self.cfg.read().unwrap().brightness == 0 {
@@ -458,7 +460,7 @@ impl Engine {
             let link = k.link_name();
             self.log(format!("Keyboard link: {link}"));
             *self.kb.write().unwrap() = Some(k);
-            self.update(|s| s.keyboard = DeviceState { connected: true, name: "G915".into(), link: link.into(), battery: b });
+            self.update(|s| s.keyboard = DeviceState { connected: true, name: "G915".into(), link: link.into(), battery: b, firmware: fw });
             self.kb_ready.store(false, SeqCst);
             self.kb_init.store(true, SeqCst);
             return;
@@ -488,6 +490,7 @@ impl Engine {
             };
             let m = Arc::new(m);
             let b = m.battery();
+            let fw = m.firmware();
             self.log(format!("Mouse connected: {} (slot {}, {:.1} wheel units per step)", m.name, m.dev, m.thumb_unit));
             let link = if hid::is_bluetooth(pid) { "Bluetooth" } else if pid == 0xC548 { "Bolt" } else { "Unifying" };
             self.log(format!("Mouse link: {link} ({pid:04X})"));
@@ -498,7 +501,7 @@ impl Engine {
             *self.ms.write().unwrap() = Some(m);
             let color = model.and_then(|(_, ext)| mx3::finish(ext));
             self.log(format!("Mouse model: {}", model.map_or("unknown".into(), |(id, ext)| format!("{id:04X}, extended id {ext}, {}", color.unwrap_or("finish not known")))));
-            self.update(|s| { s.mouse = DeviceState { connected: true, name, link: link.into(), battery: b }; s.dpi_range = range; s.mouse_color = color.map(Into::into); });
+            self.update(|s| { s.mouse = DeviceState { connected: true, name, link: link.into(), battery: b, firmware: fw }; s.dpi_range = range; s.mouse_color = color.map(Into::into); });
             self.ms_apply.store(true, SeqCst);
             return;
         }
@@ -763,7 +766,7 @@ impl Engine {
                 }
             }
             Effectful::LightsToggle => self.update(|s| s.lights_off = !s.lights_off),
-            Effectful::Error(m) => self.notice(m),
+            Effectful::Error(m) | Effectful::Notice(m) => self.notice(m),
         }
     }
 
