@@ -1,6 +1,8 @@
 # Contributing
 
-Better G-Hub supports the devices its contributors own. If you have a Logitech keyboard or mouse that is not supported yet, you can add it, and an AI coding assistant can do most of the work with you. **Claude Opus 5.5 in Claude Code is recommended**; any assistant that can read a repository, run commands and edit files will do.
+**The mission:** one app that takes control of the keyboards and mice most people use and lets them customise everything, with **no login, no telemetry and no background services**. Every contribution has to keep that promise: nothing that needs an account, nothing that sends data anywhere, no service or helper that keeps running after the app quits.
+
+Better G-Hub supports the devices its contributors own. If you have a keyboard or mouse that is not supported yet, you can add it, and an AI coding assistant can do most of the work with you. **Claude Opus 5.5 in Claude Code is recommended**; any assistant that can read a repository, run commands and edit files will do.
 
 You do not need to know Git well. The steps below are the whole process.
 
@@ -59,15 +61,30 @@ What the work usually touches:
 | Key positions and LED ids | `app/src/layout.rs` |
 | Driver differences (no G-keys, other feature numbers) | `app/src/g915.rs`, chosen by the features the device reports |
 | Name on screen | `app/ui/src/App.tsx` |
-| 3D model (optional) | Without one, the app draws the keyboard flat from the layout. If you build a model, it must be your own work (no product photos or downloaded models with unclear licences); see `3d/README.md` in the maintainer's notes for the naming of keys and materials |
+| 3D model (optional) | Without one, the app builds a stand-in keyboard from the layout (see "3D models" below). If you build a model, it must be your own work (no product photos or downloaded models with unclear licences) |
 
 ### Adding a mouse
 
 The same flow. The driver is `app/src/mx3.rs`; it accepts any mouse with the thumb wheel (`2150`) and DPI (`2201`) features. Check the DPI range, SmartShift (`2110` or `2111`), battery (`1000` or `1004`) and the button control ids (`1B04`) against what your mouse reports.
 
+## Other brands (Razer, Corsair, SteelSeries...)
+
+Today the engine knows exactly two devices: `engine.rs` holds a `G915` and an `Mx3`. A device that does not speak Logitech's HID++ needs that opened up first, so the work comes in this order, each step its own pull request:
+
+1. **Device traits.** Introduce a `Keyboard` and a `Mouse` trait (connect, battery, lighting frame, keys or buttons, DPI...) with the G915 and MX Master 3 as the first implementations. Behaviour on those two must not change; say so in the pull request and the maintainer retests them.
+2. **Your device's driver** in its own file (`razer.rs`, `g604.rs`...), implementing those traits. Its protocol goes in the same file. Measure it on your device; record what you learn in a "Facts measured" list like the README's.
+3. **Its layout.** A keyboard needs its own key table next to the G915's in `layout.rs`, and the app picks the table of the connected keyboard.
+
+Protocol knowledge from GPL projects (OpenRazer, Solaar, libratbag, OpenRGB) may be read to learn how a device talks, but no code may be copied: write it fresh. A vendor's own software must not be needed at runtime; quit it while testing.
+
+## 3D models
+
+A device without a model gets a stand-in: a plain keyboard built from its layout (lighting, clicks and callouts all work on it) or a simple mouse shape. Dev builds show the stand-ins with `?placeholder` in the address. Do not add models you did not make; the maintainer adds real models later. A real keyboard model uses the same names as the stand-in: a group per key named by its key id, a material `Cap`, a material `led_<id>` for the lit legend, and a `Deck`.
+
 ## Rules
 
-- Nothing that works on the G915 or the MX Master 3 may change behaviour.
+- Keep the mission: no account, no telemetry, no background service, no network calls.
+- Nothing that works on a supported device may change behaviour.
 - Never write to a device's permanent memory without a backup and a question first.
 - Do not copy code from GPL projects (Solaar, logiops and others); this project is MIT. Reading them to learn the protocol is fine. Do not add Logitech's images, logos or models.
 - Commit nothing from `%APPDATA%\Better G-Hub` (your settings and logs).
@@ -94,5 +111,6 @@ Device / connection (USB, receiver, Bluetooth) / firmware:
 [ ] Sleep and wake: settings come back
 [ ] Unplug and replug
 [ ] Quit hands the device back (it works as normal)
+[ ] Nothing left running after quit (Task Manager), no network traffic
 [ ] G915 and MX Master 3 retested by the maintainer
 ```

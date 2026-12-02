@@ -88,9 +88,12 @@ const MOUSE = 'models/mx-master-3/', KB = 'models/g915/';
 const img = (src: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
 type MouseAssets = { scene: THREE.Group; masks: Record<string, HTMLImageElement> };
 let mouseAssets: Promise<MouseAssets | null> | null = null, kbAssets: Promise<THREE.Group | null> | null = null;
+/** Dev only: ?placeholder shows the stand-in models, as for a device without its own. */
+const forcePlaceholder = import.meta.env.DEV && location.search.includes('placeholder');
 function loadMouse() {
   mouseAssets ??= (async () => {
     try {
+      if (forcePlaceholder) return null;
       const gltf = await new GLTFLoader().loadAsync(MOUSE + 'mx-master-3.glb');
       const [bottom, logo, wave, points, ao] = await Promise.all(['bottom.png', 'logo.png', 'wave.jpg', 'points.png', 'ao.jpg'].map(f => img(MOUSE + f)));
       return { scene: gltf.scene, masks: { bottom, logo, wave, points, ao } };
@@ -99,7 +102,7 @@ function loadMouse() {
   return mouseAssets;
 }
 function loadKb() {
-  kbAssets ??= new GLTFLoader().loadAsync(KB + 'g915.glb').then(g => g.scene, () => null);
+  kbAssets ??= forcePlaceholder ? Promise.resolve(null) : new GLTFLoader().loadAsync(KB + 'g915.glb').then(g => g.scene, () => null);
   return kbAssets;
 }
 /** Which 3D models are there; null while finding out. */
@@ -108,7 +111,8 @@ export function useModels() {
   useEffect(() => {
     let live = true;
     loadMouse().then(a => live && set(s => ({ ...s, mouse: !!a })));
-    loadKb().then(a => live && set(s => ({ ...s, keyboard: !!a })));
+    // A keyboard without its own model gets the stand-in built from its layout, so it is always 3D.
+    loadKb().then(() => live && set(s => ({ ...s, keyboard: true })));
     return () => { live = false; };
   }, []);
   return m;
@@ -207,6 +211,41 @@ function deskTex() {
   });
   t.anisotropy = 8; return t;
 }
+// ---- stand-ins for devices that have no model yet -----------------------------------------------
+// They use the same names as a real model (a group per key named by its id, a cap of material Cap,
+// a legend of material led_<id>, a Deck), so lighting, clicks and callouts work unchanged.
+// A real model replaces them: see CONTRIBUTING.md, "3D models".
+
+/** A plain keyboard built from the layout. */
+function placeholderKb(layout: Key[]) {
+  const g = new THREE.Group(); g.name = 'placeholder';
+  const named = (n: string) => new THREE.MeshStandardMaterial({ name: n });
+  const xs = layout.flatMap(k => [k.x, k.x + k.w]), ys = layout.flatMap(k => [k.y, k.y + k.h]);
+  const a = kbPoint(Math.min(...xs) - 0.45, Math.min(...ys) - 0.45, 0), b = kbPoint(Math.max(...xs) + 0.45, Math.max(...ys) + 0.45, 0);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(b[0] - a[0], 0.012, b[2] - a[2]), named('Deck'));
+  deck.name = 'Deck'; deck.position.set((a[0] + b[0]) / 2, 0.006, (a[2] + b[2]) / 2); g.add(deck);
+  const cap = named('Cap');
+  for (const k of layout) {
+    const node = new THREE.Group(); node.name = k.id;
+    const p = kbPoint(k.x + k.w / 2, k.y + k.h / 2, 0); node.position.set(p[0], 0.012, p[2]);
+    const round = k.group === 'media' || k.group === 'logo';
+    const w = k.w * U - 0.0026, d = k.h * U - 0.0026, top = round ? 0.004 : 0.0065;
+    const body = new THREE.Mesh(round ? new THREE.CylinderGeometry(w * 0.4, w * 0.4, top, 24) : new THREE.BoxGeometry(w, top, d), cap);
+    body.position.y = top / 2;
+    const s = Math.min(w, d) * 0.3;
+    const legend = new THREE.Mesh(new THREE.PlaneGeometry(s, s), named('led_' + k.id));
+    legend.rotation.x = -Math.PI / 2; legend.position.y = top + 0.0002;
+    node.add(body, legend); g.add(node);
+  }
+  return g;
+}
+/** A plain mouse shape. */
+function placeholderMouse() {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), new THREE.MeshStandardMaterial({ color: '#3a3d44', roughness: 0.6 }));
+  m.scale.set(0.034, 0.021, 0.058);
+  const g = new THREE.Group(); g.name = 'placeholder'; g.add(m); return g;
+}
+
 function roundedShape(w: number, h: number, r: number) {
   const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
   s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
@@ -347,7 +386,8 @@ export function Stage3D(props: Props) {
       }
     };
     loadMouse().then(a => {
-      if (dead || !a) return;
+      if (dead) return;
+      if (!a) { const p = placeholderMouse(); p.traverse(o => { if ((o as THREE.Mesh).isMesh) mouseMeshes.push(o as THREE.Mesh); }); mouseRig.add(p); setReady(true); dirty = true; return; }
       masks = a.masks;
       const model = a.scene.clone(true);
       model.traverse(o => { if ((o as THREE.Mesh).isMesh) mouseMeshes.push(o as THREE.Mesh); });
@@ -365,8 +405,8 @@ export function Stage3D(props: Props) {
     const glowMap = glowTex();
     const black = new THREE.Color(0, 0, 0), tmp = new THREE.Color();
     loadKb().then(g => {
-      if (dead || !g) return;
-      const model = g.clone(true);
+      if (dead) return;
+      const model = g ? g.clone(true) : placeholderKb(live.current.props.layout);
       const brushed = brushedTex();
       const M = {
         // Matte dark grey with a navy tint: the brushing is in the colour only, so no band of light runs across the board.
