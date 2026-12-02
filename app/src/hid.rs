@@ -19,6 +19,24 @@ pub struct HidInfo {
     pub out_len: u16,
 }
 
+/// USB paths say `vid_046d&pid_c541`; Bluetooth ones `vid&02046d_pid&b023` (LE) or `vid&0002046d_pid&b023` (classic).
+pub fn is_logitech(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.contains("vid_046d") || p.split("vid&").skip(1).any(|t| t.split(['_', '&', '#']).next().is_some_and(|v| v.ends_with("046d")))
+}
+
+/// Product id from a HID path, in either spelling above.
+pub fn pid_of(path: &str) -> Option<u16> {
+    let p = path.to_ascii_lowercase();
+    let i = p.find("pid_").or_else(|| p.find("pid&"))?;
+    u16::from_str_radix(p.get(i + 4..i + 8)?, 16).ok()
+}
+
+/// Logitech numbers its devices' own Bluetooth identities 0xB000-0xBFFF.
+pub fn is_bluetooth(pid: u16) -> bool {
+    pid & 0xF000 == 0xB000
+}
+
 /// Paths of every present Logitech HID interface. Does not open the devices, so it is cheap to poll.
 pub fn list_paths() -> Vec<String> {
     let mut out = Vec::new();
@@ -48,7 +66,7 @@ pub fn list_paths() -> Vec<String> {
             let wide = std::slice::from_raw_parts((buf.as_ptr() as *const u8).add(off) as *const u16, (buf.len() * 4 - off) / 2);
             let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
             let path = String::from_utf16_lossy(&wide[..len]);
-            if path.to_ascii_lowercase().contains("vid_046d") {
+            if is_logitech(&path) {
                 out.push(path);
             }
         }
@@ -185,5 +203,23 @@ impl Drop for HidHandle {
             let _ = CloseHandle(self.file);
             let _ = CloseHandle(self.stop);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_usb_and_bluetooth_paths() {
+        let usb = r"\?\hid#vid_046d&pid_c541&mi_02&col01#7&25099cba&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        let le = r"\?\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02046d_PID&b023_REV&0010_d1e2f3a4b5c6&Col03#9&1a2b3c4d&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        let classic = r"\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002046d_pid&b35f&col02#8&2f0e1&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        let other = r"\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&021532_pid&0083_rev&0001#x";
+        assert!(is_logitech(usb) && is_logitech(le) && is_logitech(classic) && !is_logitech(other));
+        assert_eq!(pid_of(usb), Some(0xC541));
+        assert_eq!(pid_of(le), Some(0xB023));
+        assert_eq!(pid_of(classic), Some(0xB35F));
+        assert!(is_bluetooth(0xB023) && !is_bluetooth(0xC548));
     }
 }

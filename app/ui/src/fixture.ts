@@ -5,7 +5,7 @@ const subs: Record<string, ((p: unknown) => void)[]> = {};
 const emit = (e: string, p: unknown) => (subs[e] ?? []).forEach(f => f(p));
 const st: AppState = {
   keyboard: { connected: true, name: 'G915', link: 'Lightspeed', battery: { percent: 97, charging: false, detail: '4.16 V' } }, mouse: { connected: true, name: 'MX Master 3', link: 'Unifying', battery: { percent: 50, charging: false, detail: '' } },
-  profile: 'default', bank: 0, exe: 'chrome.exe', phase: 'awake', dpi: 1300, ratchet: true, lights_off: false, hands_off: false, recording: false, ghub: false, options: false, fps: 0, notice: '', notice_id: 0, pressed: [],
+  profile: 'default', bank: 0, exe: 'chrome.exe', phase: 'awake', dpi: 1300, ratchet: true, lights_off: false, hands_off: false, recording: false, ghub: false, options: false, fps: 0, notice: '', notice_id: 0, pressed: [], dpi_range: [200, 4000, 50],
 };
 const frame = () => emit('frame', d.layout.flatMap((k: any) => d.config.profiles[0].banks[0].lighting.keys[k.id]));
 export function listen(e: string, cb: (p: unknown) => void) { (subs[e] ??= []).push(cb); if (e === 'frame') setTimeout(frame, 50); return () => {}; }

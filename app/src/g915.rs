@@ -11,6 +11,7 @@ use std::time::Duration;
 pub const PID_LIGHTSPEED: u16 = 0xC541;
 pub const PID_WIRED: u16 = 0xC33E;
 
+pub const F_INFO: u16 = 0x0003;
 pub const F_STATUS: u16 = 0x1D4B;
 pub const F_VOLTAGE: u16 = 0x1001;
 pub const F_DISABLE: u16 = 0x4522;
@@ -32,6 +33,7 @@ pub struct G915 {
     pub ch: Arc<Channel>,
     pub dev: u8,
     pub wired: bool,
+    pub bt: bool,
     feats: HashMap<u16, u8>,
     led: Mutex<(Showing, Vec<Option<Rgb>>)>,
     /// Lighting commands the firmware refused and we repeated.
@@ -41,23 +43,33 @@ pub struct G915 {
 impl G915 {
     pub fn connect(ch: Arc<Channel>) -> Result<Self, PpError> {
         let wired = ch.pid == PID_WIRED;
-        let dev = if wired { 0xFF } else { 1 };
+        let bt = crate::hid::is_bluetooth(ch.pid);
+        // Cable and Bluetooth talk to the keyboard itself (0xFF); Lightspeed to receiver slot 1.
+        let dev = if wired || bt { 0xFF } else { 1 };
         if !ch.ping(dev) {
             return Err(PpError::Receiver(0x09));
         }
         let mut feats = HashMap::new();
-        for id in [F_STATUS, F_VOLTAGE, F_DISABLE, F_GKEY, F_MKEY, F_MR, F_BRIGHT, F_RGB, F_PERKEY, F_ONBOARD] {
+        for id in [F_INFO, F_STATUS, F_VOLTAGE, F_DISABLE, F_GKEY, F_MKEY, F_MR, F_BRIGHT, F_RGB, F_PERKEY, F_ONBOARD] {
             if let Some(i) = ch.feature(dev, id)? {
                 feats.insert(id, i);
             }
         }
-        Ok(Self { ch, dev, wired, feats, led: Mutex::new((Showing::Unknown, vec![None; layout::KEYS.len()])), refused: AtomicU64::new(0) })
+        // Over Bluetooth any Logitech device may answer; only a G915 has per-key lighting.
+        if bt && !feats.contains_key(&F_PERKEY) {
+            return Err(PpError::Io("not a G915".into()));
+        }
+        Ok(Self { ch, dev, wired, bt, feats, led: Mutex::new((Showing::Unknown, vec![None; layout::KEYS.len()])), refused: AtomicU64::new(0) })
     }
 
     pub fn feature_of(&self, idx: u8) -> Option<u16> {
         self.feats.iter().find(|(_, &i)| i == idx).map(|(&id, _)| id)
     }
     pub fn has(&self, id: u16) -> bool { self.feats.contains_key(&id) }
+    pub fn link_name(&self) -> &'static str {
+        if self.wired { "USB cable" } else if self.bt { "Bluetooth" } else { "Lightspeed" }
+    }
+
     pub fn features(&self) -> Vec<(u16, u8)> {
         let mut v: Vec<_> = self.feats.iter().map(|(a, b)| (*a, *b)).collect();
         v.sort();
@@ -146,6 +158,8 @@ impl G915 {
         }
         Ok(())
     }
+
+    pub fn firmware(&self) -> Option<String> { self.ch.firmware(self.dev, *self.feats.get(&F_INFO)?) }
 
     pub fn battery(&self) -> Option<Battery> {
         let r = self.call(F_VOLTAGE, 0, &[]).ok()?;

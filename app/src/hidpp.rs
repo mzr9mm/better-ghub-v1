@@ -1,4 +1,4 @@
-//! HID++ 2.0 request/response channel over one receiver or one wired device.
+//! HID++ 2.0 request/response channel over one receiver, one wired device or one Bluetooth device.
 //!
 //! Each channel owns reader threads for the short (0x10) and long (0x11) collections. A reply is
 //! accepted only when device, feature, function and a per-request software id all match, so a late
@@ -118,10 +118,9 @@ pub struct Channel {
 impl Channel {
     /// Opens the HID++ collections of the interface with product id `pid`.
     pub fn open(pid: u16, sink: impl Fn(PpEvent) + Send + Sync + 'static) -> Result<Arc<Self>, String> {
-        let tag = format!("pid_{pid:04x}");
         let infos: Vec<HidInfo> = hid::list_paths()
             .iter()
-            .filter(|p| p.to_ascii_lowercase().contains(&tag))
+            .filter(|p| hid::pid_of(p) == Some(pid))
             .filter_map(|p| hid::describe(p))
             .filter(|i| i.usage_page == 0xFF00 || i.usage_page == 0xFF43)
             .collect();
@@ -213,6 +212,16 @@ impl Channel {
     /// Short-timeout liveness check.
     pub fn ping(&self, dev: u8) -> bool {
         matches!(self.request_t(dev, 0, 1, &[0, 0, 0x5A], 250), Ok(r) if r[2] == 0x5A)
+    }
+
+    /// Version of the main firmware from 0003 (getFwInfo), written like G HUB does: "9.4.42".
+    pub fn firmware(&self, dev: u8, idx: u8) -> Option<String> {
+        let n = self.request(dev, idx, 0, &[]).ok()?[0];
+        for e in 0..n.min(8) {
+            let r = self.request(dev, idx, 1, &[e]).ok()?;
+            if r[0] & 0x0F == 0 { return Some(format!("{:x}.{:x}.{:x}", r[4], r[5], u16::from_be_bytes([r[6], r[7]]))); }
+        }
+        None
     }
 
     pub fn name(&self, dev: u8) -> Option<String> {

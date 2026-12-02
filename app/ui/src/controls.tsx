@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Circle, CircleDot, Keyboard as KeyIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Circle, CircleDot, Keyboard as KeyIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
 import { codeToId, describe, hex, invoke, keyName, unhex, type Action, type Boot, type Profile, type Rgb, type Step } from './api';
+import { GESTURES, quickName } from './quick';
+import { ACTIONS, COMMANDS, isItem, SYSTEM, tabOf, type ATab, type Group, type Item } from './assign';
 
 export function Toggle({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
@@ -18,6 +20,40 @@ export function Slider({ label, value, min, max, step = 1, unit = '', onChange, 
     <label className={'slider' + (disabled ? ' off' : '')}>
       <span><b>{label}</b><output>{value}{unit}</output></span>
       <input type="range" min={min} max={max} step={step} value={value} disabled={disabled} style={{ '--p': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties} onChange={e => onChange(+e.target.value)} />
+    </label>
+  );
+}
+/** The connected mouse's DPI range; App keeps it current. */
+export const mouseDpi = { range: [200, 4000, 50] as [number, number, number] };
+const NOTCHES = [400, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4000, 6400, 8000, 12000, 16000, 25600];
+export function snapDpi(v: number, [lo, hi, step]: [number, number, number] = mouseDpi.range) {
+  return Math.min(hi, lo + Math.round((Math.min(hi, Math.max(lo, v)) - lo) / step) * step);
+}
+/** DPI slider: notches at the usual values that pull the thumb while dragging, any step in between
+ *  with the arrow keys or the number box. */
+export function DpiSlider({ label, value, onChange, range = mouseDpi.range }: { label: string; value: number; onChange: (v: number) => void; range?: [number, number, number] }) {
+  const [lo, hi, step] = range;
+  const drag = useRef(false);
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const notches = [lo, ...NOTCHES.filter(n => n > lo && n < hi), hi];
+  const pos = (v: number) => ((v - lo) / (hi - lo)) * 100;
+  // Pull to a notch within 1.5 % of the track, but never further than two steps.
+  const pull = Math.max(step, Math.min(2 * step, (hi - lo) * 0.015));
+  const labelled = notches.filter((n, i) => i === 0 || i === notches.length - 1 || notches.slice(0, i).every(p => pos(n) - pos(p) >= 9) && pos(hi) - pos(n) >= 9);
+  const commit = () => { const n = parseInt(text, 10); if (Number.isFinite(n)) { const v = snapDpi(n, range); onChange(v); setText(String(v)); } else setText(String(value)); };
+  return (
+    <label className="slider dpi">
+      <span><b>{label}</b><span className="dpi-num"><input inputMode="numeric" aria-label={label + ' value'} value={text} onChange={e => setText(e.target.value.replace(/\D/g, ''))} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} /> DPI</span></span>
+      <input type="range" min={lo} max={hi} step={step} value={value} style={{ '--p': `${pos(value)}%` } as React.CSSProperties}
+        onPointerDown={() => { drag.current = true; }} onPointerUp={() => { drag.current = false; }} onBlur={() => { drag.current = false; }}
+        onChange={e => { let v = +e.target.value; if (drag.current) { const n = notches.find(n => Math.abs(n - v) <= pull); if (n !== undefined) v = n; } onChange(v); }} />
+      <div className="notches" aria-hidden="true">
+        {notches.map(n => <i key={n} className={n === value ? 'on' : ''} style={{ left: `${pos(n)}%` }} />)}
+      </div>
+      <div className="notch-labels">
+        {labelled.map(n => <button type="button" key={n} className={n === value ? 'on' : ''} style={{ left: `${pos(n)}%` }} onClick={e => { e.preventDefault(); onChange(n); }}>{n}</button>)}
+      </div>
     </label>
   );
 }
@@ -133,37 +169,93 @@ const FRESH: Record<string, () => Action> = {
   gesture: () => ({ type: 'gesture', tap: keysOf('lwin', 'tab'), up: keysOf('lwin', 'up'), down: keysOf('lwin', 'd'), left: keysOf('lctrl', 'lwin', 'left'), right: keysOf('lctrl', 'lwin', 'right') }),
 };
 
-export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: { value: Action; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; kind: 'gkey' | 'key' | 'button' | 'gesture' | 'wheel'; nested?: boolean }) {
-  const groups: [string, [string, string][]][] = [
-    ['Control', [['default', kind === 'gkey' ? 'Nothing' : 'Default'], ...(kind === 'key' || kind === 'button' || kind === 'gesture' ? [['disabled', 'Disabled'] as [string, string]] : []), ...(kind === 'gesture' && !nested ? [['gesture', 'Gestures'] as [string, string]] : [])]],
-    ['Input', [['keys', 'Keys or shortcut'], ['macro', 'Macro'], ['text', 'Type text'], ['mouse', 'Mouse button']]],
-    ['System', [['launch', 'Open app, file or link'], ['command', 'PowerShell command']]],
-    ['Devices', [['profile', 'Switch profile'], ['bank', 'Switch M bank'], ['dpiCycle', 'Cycle DPI'], ...(nested || kind === 'wheel' ? [] : [['dpiShift', 'DPI while held'] as [string, string]]), ['wheelMode', 'Ratchet / free spin'], ['lightsToggle', 'Lights on / off']]],
-  ];
+const TABS: [ATab, string][] = [['commands', 'Commands'], ['keys', 'Keys'], ['actions', 'Actions'], ['macros', 'Macros'], ['system', 'System']];
+const shortcut = (a: Action) => (a.type === 'keys' ? a.keys.map(keyName).join(' + ') : '');
+
+/** Assignments, like G HUB: five lists to pick from, then the details of the pick below. */
+export function ActionEditor({ value, onChange, boot, profiles, kind, nested, dir, onDir }: { value: Action; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; kind: 'gkey' | 'key' | 'button' | 'gesture' | 'wheel'; nested?: boolean; /** Gesture direction, when the page shows it elsewhere. */ dir?: GDir; onDir?: (d: GDir) => void }) {
   const a = value;
+  const [tab, setTab] = useState<ATab>(() => tabOf(a));
+  const [q, setQ] = useState('');
+  const [shut, setShut] = useState<string[]>([]);
+  const t = q.trim().toLowerCase();
+  const pick = (x: Action) => onChange(structuredClone(x));
+  const canDisable = kind === 'key' || kind === 'button' || kind === 'gesture';
+  const gestureSet = kind === 'gesture' && !nested;
+  const row = (it: Item, key: string) => {
+    const on = isItem(it, a);
+    return (
+      <button key={key} role="radio" aria-checked={on} className={on ? 'on' : ''} onClick={() => { if (!on) pick(it.a); }}>
+        <kbd>{shortcut(it.a)}</kbd><span>{it.name}</span>
+      </button>
+    );
+  };
+  const groups = (list: Group[]) => {
+    const shown = list.map(g => ({ ...g, items: g.items.filter(i => !t || (i.name + ' ' + (i.find ?? '') + ' ' + g.name + ' ' + shortcut(i.a)).toLowerCase().includes(t)) })).filter(g => g.items.length);
+    if (!shown.length) return <p className="hint">Nothing matches.</p>;
+    return shown.map(g => {
+      const closed = !t && shut.includes(g.name);
+      return (
+        <div key={g.name} className="agroup">
+          <button className="ghead" aria-expanded={!closed} onClick={() => setShut(s => closed ? s.filter(x => x !== g.name) : [...s, g.name])}>{g.name}<ChevronDown size={15} /></button>
+          {!closed && <>{g.note && <p className="hint">{g.note}</p>}<div role="radiogroup" aria-label={g.name}>{g.items.map((it, i) => row(it, g.name + i))}</div></>}
+        </div>
+      );
+    });
+  };
+  const keys = [...boot.layout.filter(k => k.scan !== 0).map(k => k.id), ...boot.extra.map(e => e[0])];
+  const keyItems: Item[] = keys.filter(k => !t || keyName(k).toLowerCase().includes(t) || k.includes(t)).map(k => ({ name: keyName(k), a: { type: 'keys', keys: [k] } }));
   return (
-    <div className="editor">
-      <select className="kind" aria-label="Action" value={a.type} onChange={e => onChange(FRESH[e.target.value]())}>
-        {groups.map(([g, o]) => <optgroup key={g} label={g}>{o.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</optgroup>)}
-      </select>
-      {a.type === 'keys' && <KeyCapture keys={a.keys} extra={boot.extra} onChange={keys => onChange({ ...a, keys })} />}
-      {a.type === 'macro' && <MacroEditor a={a} onChange={onChange} />}
-      {a.type === 'text' && <textarea rows={3} aria-label="Text" placeholder="Text to type" value={a.text} onChange={e => onChange({ ...a, text: e.target.value })} />}
-      {a.type === 'launch' && <><input aria-label="Target" placeholder="C:\path\app.exe, file or https://…" value={a.target} onChange={e => onChange({ ...a, target: e.target.value })} /><input aria-label="Arguments" placeholder="Arguments (optional)" value={a.args} onChange={e => onChange({ ...a, args: e.target.value })} /></>}
-      {a.type === 'command' && <textarea rows={3} aria-label="Command" className="mono" placeholder="Get-Date | Set-Clipboard" value={a.command} onChange={e => onChange({ ...a, command: e.target.value })} />}
-      {a.type === 'mouse' && <select aria-label="Button" value={a.button} onChange={e => onChange({ ...a, button: e.target.value })}>{['left', 'right', 'middle', 'back', 'forward'].map(b => <option key={b} value={b}>{b[0].toUpperCase() + b.slice(1)}</option>)}</select>}
-      {a.type === 'profile' && <select aria-label="Profile" value={a.id} onChange={e => onChange({ ...a, id: e.target.value })}>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-      {a.type === 'bank' && <select aria-label="Bank" value={a.bank} onChange={e => onChange({ ...a, bank: +e.target.value })}>{[0, 1, 2].map(b => <option key={b} value={b}>M{b + 1}</option>)}</select>}
-      {a.type === 'dpiCycle' && <DpiList steps={a.steps} onChange={steps => onChange({ ...a, steps })} />}
-      {a.type === 'dpiShift' && <Slider label="While held" unit=" DPI" min={200} max={4000} step={50} value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} />}
-      {a.type === 'gesture' && <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} />}
-      {!nested && !['default', 'disabled', 'gesture'].includes(a.type) && <TestButton a={a} />}
+    <div className={'editor assign' + (nested ? ' nested' : '')}>
+      {gestureSet && (
+        <select className="kind" aria-label="Gesture set" value={a.type === 'gesture' ? quickName(a) ?? 'custom' : 'none'} onChange={e => {
+          const g = GESTURES.find(x => x.name === e.target.value);
+          if (g) onChange(structuredClone(g.a)); else if (e.target.value === 'custom' && a.type !== 'gesture') onChange(FRESH.gesture()); else if (e.target.value === 'none') onChange({ type: 'default' });
+        }}>
+          <option value="none">No gestures (a plain button)</option>
+          <optgroup label="Gesture sets">{GESTURES.map(g => <option key={g.name} value={g.name}>{g.name}</option>)}</optgroup>
+          <option value="custom">Custom gestures</option>
+        </select>
+      )}
+      {a.type === 'gesture' ? <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} dir={dir} onDir={onDir} /> : <>
+        <div className="assign-now">
+          <span><small>Assigned</small><b>{a.type === 'default' ? (kind === 'gkey' ? 'Nothing' : 'Default') : describe(a, profiles)}</b></span>
+          {a.type !== 'default' && <button className="btn" onClick={() => onChange({ type: 'default' })}>{kind === 'gkey' ? 'Clear' : 'Default'}</button>}
+          {canDisable && a.type !== 'disabled' && <button className="btn" onClick={() => onChange({ type: 'disabled' })}>Disable</button>}
+        </div>
+        <nav className="atabs" role="tablist" aria-label="Lists">{TABS.map(([v, n]) => <button key={v} role="tab" aria-selected={tab === v} className={tab === v ? 'on' : ''} onClick={() => { setTab(v); setQ(''); }}>{n}</button>)}</nav>
+        {tab !== 'macros' && <input type="search" placeholder={tab === 'keys' ? 'Search for a key' : tab === 'actions' ? 'Search for an action' : tab === 'system' ? 'Search for a system control' : 'Search for a command'} aria-label="Search" value={q} onChange={e => setQ(e.target.value)} />}
+        <div className="alist">
+          {tab === 'commands' && groups(COMMANDS)}
+          {tab === 'actions' && groups(ACTIONS)}
+          {tab === 'system' && groups(SYSTEM)}
+          {tab === 'keys' && <>
+            <div className="agroup"><b className="ghead static">Shortcut</b><KeyCapture keys={a.type === 'keys' ? a.keys : []} extra={boot.extra} onChange={k => onChange({ type: 'keys', keys: k })} /></div>
+            <div className="agroup"><b className="ghead static">One key</b><div role="radiogroup" aria-label="Keys">{keyItems.map((it, i) => row(it, 'k' + i))}</div></div>
+          </>}
+          {tab === 'macros' && <div className="agroup">
+            {a.type === 'macro' ? <MacroEditor a={a} onChange={onChange} /> : <button className="btn primary" onClick={() => onChange(FRESH.macro())}><Circle size={14} /> New macro</button>}
+            {a.type === 'text' ? <textarea rows={3} aria-label="Text" placeholder="Text to type" value={a.text} onChange={e => onChange({ ...a, text: e.target.value })} /> : <button className="btn" onClick={() => onChange(FRESH.text())}>Type a text</button>}
+            <p className="hint">A macro plays keys with their timing. Record it from the keyboard, then trim the waits.</p>
+          </div>}
+        </div>
+        {a.type === 'launch' && <div className="adetail"><input aria-label="Target" placeholder="C:\path\app.exe, file or https://…" value={a.target} onChange={e => onChange({ ...a, target: e.target.value })} /><input aria-label="Arguments" placeholder="Arguments (optional)" value={a.args} onChange={e => onChange({ ...a, args: e.target.value })} /></div>}
+        {a.type === 'command' && <div className="adetail"><textarea rows={3} aria-label="Command" className="mono" placeholder="Get-Date | Set-Clipboard" value={a.command} onChange={e => onChange({ ...a, command: e.target.value })} /></div>}
+        {a.type === 'profile' && <div className="adetail"><select aria-label="Profile" value={a.id} onChange={e => onChange({ ...a, id: e.target.value })}>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+        {a.type === 'bank' && <div className="adetail"><select aria-label="Bank" value={a.bank} onChange={e => onChange({ ...a, bank: +e.target.value })}>{[0, 1, 2].map(b => <option key={b} value={b}>M{b + 1}</option>)}</select></div>}
+        {a.type === 'dpiCycle' && <div className="adetail"><DpiList steps={a.steps} onChange={steps => onChange({ ...a, steps })} /></div>}
+        {a.type === 'dpiShift' && <div className="adetail"><DpiSlider label="While held" value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} /></div>}
+        {!nested && !['default', 'disabled'].includes(a.type) && <TestButton a={a} />}
+      </>}
     </div>
   );
 }
+
 const DIRS: ['up' | 'down' | 'left' | 'right' | 'tap', string, LucideIcon][] = [['up', 'Up', ArrowUp], ['down', 'Down', ArrowDown], ['left', 'Left', ArrowLeft], ['right', 'Right', ArrowRight], ['tap', 'Click', CircleDot]];
-function GestureEditor({ a, onChange, boot, profiles }: { a: Extract<Action, { type: 'gesture' }>; onChange: (a: Action) => void; boot: Boot; profiles: Profile[] }) {
-  const [dir, set] = useState<(typeof DIRS)[number][0]>('up');
+type GDir = (typeof DIRS)[number][0];
+function GestureEditor({ a, onChange, boot, profiles, dir: outer, onDir }: { a: Extract<Action, { type: 'gesture' }>; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; dir?: GDir; onDir?: (d: GDir) => void }) {
+  const [own, setOwn] = useState<GDir>('up');
+  const dir = outer ?? own, set = onDir ?? setOwn;
   return (
     <>
       <div className="dirs" role="radiogroup" aria-label="Direction">
@@ -176,8 +268,9 @@ function GestureEditor({ a, onChange, boot, profiles }: { a: Extract<Action, { t
 }
 function DpiList({ steps, onChange }: { steps: number[]; onChange: (s: number[]) => void }) {
   const [t, set] = useState(steps.join(', '));
-  const commit = () => { const v = t.split(/[\s,;]+/).map(Number).filter(n => n >= 200 && n <= 4000).map(n => Math.round(n / 50) * 50); if (v.length) onChange(v); set((v.length ? v : steps).join(', ')); };
-  return <label className="field"><b>Steps (200 to 4000)</b><input value={t} onChange={e => set(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} /></label>;
+  const [lo, hi] = mouseDpi.range;
+  const commit = () => { const v = t.split(/[\s,;]+/).map(Number).filter(n => n >= lo && n <= hi).map(n => snapDpi(n)); if (v.length) onChange(v); set((v.length ? v : steps).join(', ')); };
+  return <label className="field"><b>Steps ({lo} to {hi})</b><input value={t} onChange={e => set(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} /></label>;
 }
 function TestButton({ a }: { a: Action }) {
   const [n, set] = useState(0);
