@@ -1,6 +1,8 @@
 # Better G-Hub
 
-A native Windows app that controls the Logitech G915 keyboard and the MX Master 3 mouse without G HUB or Options+. Rust and Tauri, no account, no telemetry; it talks to the devices directly over HID++ 2.0.
+**Mission: one app that takes control of the keyboards and mice most people use, and lets them customise everything, with no login, no telemetry and no background services.** Your devices, your settings, on your PC, and nothing else running or phoning home.
+
+Today it controls the Logitech G915 keyboard and the MX Master 3 mouse without G HUB or Options+. It is built with Rust and Tauri and talks to the devices directly (HID++ 2.0 for Logitech). More devices are added by the people who own them; see [Add your keyboard or mouse](#add-your-keyboard-or-mouse).
 
 ![Devices page](screenshot.png)
 
@@ -19,7 +21,7 @@ Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Gam
 
 ## Add your keyboard or mouse
 
-Have a Logitech device that is not listed? You can add it, with an AI coding assistant doing most of the work (Claude Opus 5.5 in Claude Code is recommended). [CONTRIBUTING.md](CONTRIBUTING.md) has the steps, a ready prompt to give the assistant, and the checklist to test it on your device. Fork, add it on a branch, open a pull request; no Git experience needed beyond those three steps. Not ready to do it yourself? [Open an issue](../../issues/new?template=new-device.md) with the device name.
+Have a keyboard or mouse that is not listed, Logitech or any other brand? You can add it, with an AI coding assistant doing most of the work (Claude Opus 5.5 in Claude Code is recommended). [CONTRIBUTING.md](CONTRIBUTING.md) has the steps, a ready prompt to give the assistant, and the checklist to test it on your device. Fork, add it on a branch, open a pull request; no Git experience needed beyond those three steps. Not ready to do it yourself? [Open an issue](../../issues/new?template=new-device.md) with the device name.
 
 ## Features
 
