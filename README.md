@@ -4,7 +4,11 @@
 
 Today it controls the Logitech G915 keyboard and the MX Master 3 mouse without G HUB or Options+. It is built with Rust and Tauri and talks to the devices directly (HID++ 2.0 for Logitech). More devices are added by the people who own them; see [Add your keyboard or mouse](#add-your-keyboard-or-mouse).
 
-![Devices page](screenshot.png)
+![Home: the keyboard and mouse on the desk, with quick settings on the pad](screenshot.png)
+
+| Keyboard | Mouse |
+|---|---|
+| ![Keyboard page, Lighting tab](docs/screenshots/keyboard.png) | ![Mouse page, buttons with callouts](docs/screenshots/mouse.png) |
 
 Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Games. Their product names and trademarks are used only to say what this works with.
 
