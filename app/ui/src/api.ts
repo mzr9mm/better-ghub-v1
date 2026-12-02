@@ -1,5 +1,6 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
+import { quickName } from './quick';
 
 export type Rgb = [number, number, number];
 export type Step = { t: 'down' | 'up'; key: string } | { t: 'delay'; ms: number } | { t: 'text'; text: string };
@@ -27,12 +28,17 @@ export interface Config {
   theme: string; auto_switch: boolean; start_hidden: boolean; brightness: number;
   sleep: { dim_secs: number; dim_level: number; off_secs: number; off_anim: string };
   presets: { name: string; keys: Record<string, Rgb>; lighting?: Lighting | null }[]; favorites: string[]; profiles: Profile[];
+  mouse_color: 'auto' | 'midgrey' | 'graphite';
 }
 export interface Battery { percent: number; charging: boolean; detail: string }
 export interface Device { connected: boolean; name: string; link: string; battery: Battery | null }
 export interface AppState {
   keyboard: Device; mouse: Device; profile: string; bank: number; exe: string; phase: 'awake' | 'dim' | 'off'; dpi: number; ratchet: boolean;
   lights_off: boolean; hands_off: boolean; recording: boolean; ghub: boolean; options: boolean; fps: number; notice: string; notice_id: number; pressed: string[];
+  /** Connected mouse's DPI: lowest, highest, step. */
+  dpi_range: [number, number, number];
+  /** Finish of the connected mouse, when known. */
+  mouse_color?: 'midgrey' | 'graphite' | null;
 }
 export interface Key { id: string; label: string; led: number; scan: number; x: number; y: number; w: number; h: number; group: string }
 export interface Boot { config: Config; state: AppState; layout: Key[]; presets: { id: string; name: string; keys: Record<string, Rgb> }[]; extra: [string, string][]; autostart: boolean }
@@ -88,6 +94,8 @@ export function keyName(id: string): string {
 }
 export function describe(a: Action | undefined, profiles: Profile[] = []): string {
   if (!a) return 'Default';
+  const q = quickName(a);
+  if (q) return q;
   switch (a.type) {
     case 'default': return 'Default';
     case 'disabled': return 'Disabled';

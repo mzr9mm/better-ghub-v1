@@ -8,3 +8,7 @@ node_modules/
 app/ui/dist/
 app/gen/
 target/
+# Third-party 3D model (licence not ours) and Blender work files: never in the public repo
+3d/
+# Derived from the third-party MX Master 3 model: personal use, not in the public repo
+app/ui/public/models/

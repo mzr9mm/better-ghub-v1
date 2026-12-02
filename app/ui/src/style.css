@@ -80,8 +80,8 @@ main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: minma
 .dirs { display: grid; gap: 2px; width: 100%; margin: 4px 0 6px; } .dirs button { display: grid; grid-template-columns: 20px 1fr 16px; gap: 12px; align-items: center; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .dirs button:hover { background: var(--raise); } .dirs button.on { background: var(--accent-soft); } .dirs small { display: block; color: var(--mute); font-size: 13px; } .dirs .on > svg:last-child { color: var(--accent-text); }
 
 /* controls */
-.btn, select, input:not([type]), input[type="number"], textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; min-height: 34px; }
-.card .btn:not(.primary, .danger, .on), .inspect .btn:not(.primary, .danger, .on), .card select, .inspect select, .card input:not([type]), .card input[type="number"], .inspect input:not([type]), .inspect input[type="number"], .card textarea, .inspect textarea { background: var(--raise); }
+.btn, select, input:not([type]), input[type="number"], input[type="search"], textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; min-height: 34px; }
+.card .btn:not(.primary, .danger, .on), .inspect .btn:not(.primary, .danger, .on), .card select, .inspect select, .card input:not([type]), .card input[type="number"], .inspect input:not([type]), .inspect input[type="number"], .inspect input[type="search"], .card textarea, .inspect textarea { background: var(--raise); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; transition: background .15s, border-color .15s; white-space: nowrap; } .btn:hover:not(:disabled) { background: var(--press) !important; } .btn:disabled { opacity: .45; cursor: default; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; } .btn.primary:hover:not(:disabled) { background: var(--primary-hover) !important; } .btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); } .btn.danger { background: var(--bad-fill); border-color: var(--bad-fill); color: #fff; font-weight: 600; } .btn.danger:hover { background: #b91c1c !important; }
 select { cursor: pointer; max-width: 100%; } input:not([type]), textarea { width: 100%; } textarea { resize: vertical; } .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; } ::placeholder { color: var(--mute); opacity: 1; }
@@ -119,3 +119,63 @@ kbd { font: 600 12.5px "Segoe UI Variable Text", "Segoe UI", sans-serif; backgro
 .fatal { height: 100%; display: grid; place-content: center; text-align: center; gap: 8px; color: var(--mute); }
 @media (max-width: 1180px) { .devices { grid-template-columns: 1fr; } .lightcols { grid-template-columns: 1fr; } .bench { grid-template-columns: minmax(0, 1fr) 330px; } .detail { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } .rail { flex-direction: row; padding: 8px 20px; border-right: 0; border-bottom: 1px solid var(--line); } .exe { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.slider.dpi { padding-bottom: 2px; } .slider.dpi { position: relative; }
+.dpi-num { display: flex; align-items: center; gap: 6px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.dpi-num input { width: 64px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--raise); color: var(--text); font: inherit; text-align: right; }
+.dpi-num input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.notches, .notch-labels { position: relative; margin: 0 9px; }
+.notches { height: 6px; margin-top: -4px; pointer-events: none; }
+.notches i { position: absolute; top: 0; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: var(--switch); }
+.notches i.on { background: var(--accent); }
+.notch-labels { height: 18px; }
+.notch-labels button { position: absolute; transform: translateX(-50%); padding: 0 3px; border: 0; background: none; color: var(--mute); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; border-radius: 4px; }
+.notch-labels button:hover { color: var(--text); background: var(--raise); } .notch-labels button.on { color: var(--accent-text); font-weight: 600; }
+
+/* ---- 3D mouse ---------------------------------------------------------------------------- */
+.m3d { position: relative; width: 100%; height: 100%; min-height: 360px; overflow: hidden; touch-action: none; }
+.m3d > canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s, filter 1.2s; cursor: grab; }
+.m3d > canvas:active { cursor: grabbing; }
+.m3d.ready > canvas { opacity: 1; }
+.m3d.away > canvas { filter: grayscale(1) brightness(.55); }
+.m3d-spot { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: var(--here, 1); will-change: transform; }
+.m3d-spot .dot { position: absolute; left: -7px; top: -7px; will-change: transform; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; background: rgb(0 0 0 / .25); box-shadow: 0 0 0 1px rgb(0 0 0 / .35), 0 1px 4px rgb(0 0 0 / .4); transition: background .2s, border-color .2s, box-shadow .2s; }
+.m3d-spot.sel .dot { border-color: var(--accent); background: color-mix(in oklch, var(--accent) 35%, transparent); box-shadow: 0 0 0 5px color-mix(in oklch, var(--accent) 25%, transparent); }
+.m3d-spot.down .dot { background: var(--accent); box-shadow: 0 0 0 8px color-mix(in oklch, var(--accent) 35%, transparent); }
+.m3d-spot .tag { position: absolute; left: 0; top: 0; will-change: transform; display: flex; gap: 10px; align-items: flex-start; min-width: 150px; max-width: 230px; padding: 9px 13px; border: 1px solid rgb(255 255 255 / .07); border-radius: 8px; background: rgb(24 24 26 / .92); color: #f4f4f5; font: inherit; text-align: left; pointer-events: auto; cursor: pointer; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgb(0 0 0 / .35); transition: background .18s, border-color .18s, transform .18s; }
+.m3d-spot .tag:hover { border-color: rgb(255 255 255 / .22); }
+.m3d-spot .tag span { display: grid; gap: 2px; min-width: 0; } .m3d-spot .tag b { font-size: 13px; font-weight: 600; } .m3d-spot .tag small { font-size: 12px; color: #b4b4bb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m3d-spot .tag svg { flex: none; margin-top: 1px; color: #b4b4bb; }
+.m3d-spot.sel .tag { background: var(--primary); border-color: transparent; } .m3d-spot.sel .tag small, .m3d-spot.sel .tag svg { color: #e6efff; }
+[data-theme="light"] .m3d-spot .tag { background: rgb(255 255 255 / .94); color: var(--text); border-color: var(--line); } [data-theme="light"] .m3d-spot .tag small, [data-theme="light"] .m3d-spot .tag svg { color: var(--mute); }
+[data-theme="light"] .m3d-spot.sel .tag { background: var(--primary); color: #fff; } [data-theme="light"] .m3d-spot.sel .tag small { color: #e6efff; }
+
+.bench.studio { grid-template-columns: minmax(0, 1fr) 360px; }
+.stage3d { position: relative; min-height: 0; background: radial-gradient(120% 90% at 50% 40%, color-mix(in oklch, var(--panel) 80%, #fff 4%) 0%, var(--bg) 70%); }
+.stage3d .m3d { position: absolute; inset: 0; }
+.stage3d .overview { position: absolute; left: 20px; top: 16px; z-index: 2; }
+.stage-hint { position: absolute; left: 0; right: 0; bottom: 14px; margin: 0; text-align: center; font-size: 12px; color: var(--mute); pointer-events: none; }
+.partlist { display: grid; gap: 8px; }
+.partlist button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.partlist button:hover { border-color: var(--accent); } .partlist span { display: grid; gap: 2px; min-width: 0; } .partlist b { font-weight: 600; font-size: 14px; } .partlist small { color: var(--mute); font-size: 12.5px; }
+.m3d-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: var(--here, 1); overflow: visible; }
+.m3d-lines path { fill: none; stroke: rgb(255 255 255 / .38); stroke-width: 1.2; } .m3d-lines path.sel { stroke: var(--accent); stroke-width: 1.6; }
+[data-theme="light"] .m3d-lines path { stroke: rgb(0 0 0 / .3); }
+.m3d-spot.behind .dot { opacity: .3; border-style: dashed; }
+.device .open > .m3d { height: 300px; min-height: 0; }
+.homebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; color: var(--mute); }
+
+/* ---- quick actions (Options+-style list) ------------------------------------------------- */
+.quick { width: 100%; display: grid; gap: 8px; }
+.quick input[type="search"] { width: 100%; }
+.quick-list { display: grid; gap: 10px; max-height: 300px; overflow: auto; padding-right: 4px; }
+.quick.nested .quick-list { max-height: 220px; }
+.quick-list > div { display: grid; gap: 2px; }
+.quick-list b { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); font-weight: 600; padding: 4px 2px; }
+.quick-list button { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background .12s, border-color .12s; }
+.quick-list button:hover { background: var(--raise); }
+.quick-list button i { width: 14px; height: 14px; flex: none; border-radius: 50%; background: var(--press); box-shadow: inset 0 0 0 1px var(--line); transition: background .12s, box-shadow .12s; }
+.quick-list button.on { background: var(--accent-soft); border-color: color-mix(in oklch, var(--accent) 50%, transparent); }
+.quick-list button.on i { background: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
+.quick .link { justify-self: start; border: 0; background: none; padding: 2px 0; color: var(--accent-text); font: inherit; font-size: 13px; cursor: pointer; }
+.sub-title { font-size: 12px; color: var(--mute); font-weight: 500; margin-top: 6px; }

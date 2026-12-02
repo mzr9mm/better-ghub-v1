@@ -32,6 +32,7 @@ pub struct G915 {
     pub ch: Arc<Channel>,
     pub dev: u8,
     pub wired: bool,
+    pub bt: bool,
     feats: HashMap<u16, u8>,
     led: Mutex<(Showing, Vec<Option<Rgb>>)>,
     /// Lighting commands the firmware refused and we repeated.
@@ -41,7 +42,9 @@ pub struct G915 {
 impl G915 {
     pub fn connect(ch: Arc<Channel>) -> Result<Self, PpError> {
         let wired = ch.pid == PID_WIRED;
-        let dev = if wired { 0xFF } else { 1 };
+        let bt = crate::hid::is_bluetooth(ch.pid);
+        // Cable and Bluetooth talk to the keyboard itself (0xFF); Lightspeed to receiver slot 1.
+        let dev = if wired || bt { 0xFF } else { 1 };
         if !ch.ping(dev) {
             return Err(PpError::Receiver(0x09));
         }
@@ -51,13 +54,21 @@ impl G915 {
                 feats.insert(id, i);
             }
         }
-        Ok(Self { ch, dev, wired, feats, led: Mutex::new((Showing::Unknown, vec![None; layout::KEYS.len()])), refused: AtomicU64::new(0) })
+        // Over Bluetooth any Logitech device may answer; only a G915 has per-key lighting.
+        if bt && !feats.contains_key(&F_PERKEY) {
+            return Err(PpError::Io("not a G915".into()));
+        }
+        Ok(Self { ch, dev, wired, bt, feats, led: Mutex::new((Showing::Unknown, vec![None; layout::KEYS.len()])), refused: AtomicU64::new(0) })
     }
 
     pub fn feature_of(&self, idx: u8) -> Option<u16> {
         self.feats.iter().find(|(_, &i)| i == idx).map(|(&id, _)| id)
     }
     pub fn has(&self, id: u16) -> bool { self.feats.contains_key(&id) }
+    pub fn link_name(&self) -> &'static str {
+        if self.wired { "USB cable" } else if self.bt { "Bluetooth" } else { "Lightspeed" }
+    }
+
     pub fn features(&self) -> Vec<(u16, u8)> {
         let mut v: Vec<_> = self.feats.iter().map(|(a, b)| (*a, *b)).collect();
         v.sort();

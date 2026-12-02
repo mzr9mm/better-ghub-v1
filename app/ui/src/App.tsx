@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bluetooth, Cable, ChevronRight, Copy, Cpu, FolderOpen, Gamepad2, Gauge, Keyboard as KbIcon, Layers, Lightbulb, Moon, MousePointerClick, Palette, Play, Plus, Power, Radio, RefreshCw, Repeat2, Settings as Cog, Trash2, Undo2, Unplug, Zap, type LucideIcon } from 'lucide-react';
 import { describe, hex, invoke, keyName, listen, setExtra, toUsage, usageName, type Action, type AppState, type Bank, type Boot, type Config, type Device, type Key, type Lighting, type Memory, type MouseCfg, type Profile, type Rgb } from './api';
-import { ActionEditor, Card, Color, Confirm, KeyCapture, Segments, Select, Slider, Toggle } from './controls';
+import { ActionEditor, Card, DpiSlider, mouseDpi, Color, Confirm, KeyCapture, Segments, Select, Slider, Toggle } from './controls';
 import { Keyboard } from './Keyboard';
 import { applyLook, EFFECTS, Gallery, LAYERS, soleColour } from './Gallery';
 import { Mouse, PARTS } from './Mouse';
+import { Mouse3D, useHasModel, type MouseColor, type Spot } from './Mouse3D';
+import { ANCHORS, OVERVIEW, TOPVIEW, closeView } from './MouseStage';
 
 type Page = 'home' | 'keyboard' | 'mouse' | 'profiles' | 'settings';
 interface Ctx { boot: Boot; cfg: Config; st: AppState; profile: Profile; bank: Bank; edit: (f: (c: Config) => void) => void; editProfile: (f: (p: Profile) => void) => void; editBank: (f: (b: Bank) => void) => void; go: (p: Page) => void; fail: (e: unknown) => void }
@@ -31,10 +33,10 @@ export default function App() {
   const fail = useCallback((e: unknown) => setToast({ text: String(e instanceof Error ? e.message : e), bad: true }), []);
 
   useEffect(() => {
-    invoke<Boot>('boot').then(b => { setExtra(b.extra); setBoot(b); setCfg(b.config); cfgRef.current = b.config; setSt(b.state); }).catch(e => setError(String(e)));
+    invoke<Boot>('boot').then(b => { setExtra(b.extra); setBoot(b); setCfg(b.config); cfgRef.current = b.config; mouseDpi.range = b.state.dpi_range; setSt(b.state); }).catch(e => setError(String(e)));
     let seen = 0;
     const offs = [
-      listen<AppState>('state', s => { setSt(s); if (s.notice_id > seen) { if (s.notice) setToast({ text: s.notice, bad: false }); seen = s.notice_id; } }),
+      listen<AppState>('state', s => { mouseDpi.range = s.dpi_range; setSt(s); if (s.notice_id > seen) { if (s.notice) setToast({ text: s.notice, bad: false }); seen = s.notice_id; } }),
       // The engine changed the settings itself (macro key, brightness key).
       listen('config', () => { if (!timer.current) invoke<Config>('get_config').then(c => { cfgRef.current = c; setCfg(c); }); }),
     ];
@@ -105,7 +107,12 @@ function LinkLine({ d }: { d: Device }) {
   return <span className={'linkline' + (d.connected ? '' : ' off')}><I size={16} />{d.connected ? d.link : 'Asleep or out of range'}</span>;
 }
 
+/** Mouse finish: the setting, or what the mouse reported, or grey. */
+const finish = (cfg: Config, st: AppState): MouseColor => cfg.mouse_color === 'graphite' || cfg.mouse_color === 'midgrey' ? cfg.mouse_color : st.mouse_color === 'graphite' ? 'graphite' : 'midgrey';
+const HOMEVIEW = { target: [0.004, 0.02, 0.004] as [number, number, number], az: 145, el: 42, dist: 0.25 };
+
 function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
+  const has3d = useHasModel();
   const l = bank.lighting;
   const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : l.game === 'eve' ? ' + EVE events' : '';
   const light = l.mode === 'keys' ? 'Custom colours' + layer : l.mode === 'effect' ? EFFECTS.find(e => e[0] === l.effect)?.[1] + layer : l.mode === 'onboard' ? 'Keyboard memory' : 'Off';
@@ -118,12 +125,20 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
   );
   return (
     <div className="scroll"><div className="page">
+      <div className="homebar">
+        <span>{st.hands_off ? 'Both devices run on their own memory.' : ''}</span>
+        {st.hands_off
+          ? <button className="btn primary" onClick={() => invoke('set_hands_off', { on: false })}><Power size={14} /> Take control</button>
+          : <Confirm ask="Hand both devices back to their own memory?" onYes={() => invoke('set_hands_off', { on: true })}><Unplug size={14} /> Release devices</Confirm>}
+      </div>
       <div className="devices">
         {device(st.keyboard, 'keyboard', 'G915', 'Keyboard', <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live />, <>
           <div><dt>Lighting</dt><dd>{st.lights_off ? 'Switched off' : st.phase === 'off' ? 'Asleep' : st.phase === 'dim' ? `${light}, dimmed` : light}</dd></div>
           {bank.gkeys.map((g, i) => <div key={i}><dt>G{i + 1}</dt><dd>{g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}</dd></div>)}
         </>)}
-        {device(st.mouse, 'mouse', 'MX Master 3', 'Mouse', <Mouse buttons={profile.mouse.buttons} thumb="" pressed={st.pressed} profiles={cfg.profiles} />, <>
+        {device(st.mouse, 'mouse', 'MX Master 3', 'Mouse', has3d
+          ? <Mouse3D color={finish(cfg, st)} view={HOMEVIEW} present={st.mouse.connected && !st.hands_off} idle interactive={false} />
+          : <Mouse buttons={profile.mouse.buttons} thumb="" pressed={st.pressed} profiles={cfg.profiles} />, <>
           <div><dt>Pointer</dt><dd>{st.dpi} DPI</dd></div>
           <div><dt>Wheel</dt><dd>{st.ratchet ? (profile.mouse.smartshift ? 'SmartShift' : 'Ratchet') : 'Free spin'}</dd></div>
           <div><dt>Thumb wheel</dt><dd>{thumbName(profile.mouse.thumb)}</dd></div>
@@ -312,9 +327,13 @@ function MemoryTab({ boot, st, fail }: Ctx) {
 function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
   const [tab, setTab] = useState<'buttons' | 'pointer'>('buttons');
   const [sel, setSel] = useState('gesture');
+  const [focus, setFocus] = useState<string | null>(null);
+  const has3d = useHasModel();
   const m = profile.mouse;
   const set = (f: (m: MouseCfg) => void) => editProfile(p => f(p.mouse));
-  useEffect(() => { const p = st.pressed.find(x => PARTS[x]); if (p) setSel(p); }, [st.pressed]);
+  useEffect(() => { if (has3d) return; const p = st.pressed.find(x => PARTS[x]); if (p) setSel(p); }, [st.pressed, has3d]);
+  useEffect(() => { setFocus(null); }, [tab]);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setFocus(null); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
   const thumb = (
     <>
       <Select label="Turning it" value={m.thumb} options={THUMB} onChange={v => set(x => { x.thumb = v; })} />
@@ -324,9 +343,59 @@ function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
       {m.thumb === 'scroll' && <p className="hint">If an app scrolls unevenly, give it a profile with whole notches or Shift + wheel.</p>}
     </>
   );
+  const wheel = (
+    <>
+      <Segments wide label="Wheel mode" value={m.ratchet ? 'r' : 'f'} options={[['r', 'Ratchet'], ['f', 'Free spin']]} onChange={v => set(x => { x.ratchet = v === 'r'; })} />
+      <Toggle label="SmartShift" hint="Releases the ratchet on a fast spin" value={m.smartshift} disabled={!m.ratchet} onChange={v => set(x => { x.smartshift = v; })} />
+      <Slider label="SmartShift force" min={1} max={100} value={Math.min(100, m.threshold)} disabled={!m.smartshift || !m.ratchet} onChange={v => set(x => { x.threshold = v; })} />
+      <Toggle label="Reverse main wheel" value={m.wheel_invert} onChange={v => set(x => { x.wheel_invert = v; })} />
+    </>
+  );
+  const rail = <Rail value={tab} onChange={setTab} items={[['buttons', 'Buttons', MousePointerClick], ['pointer', 'Point and scroll', Gauge]]} />;
+  if (has3d) {
+    const color: MouseColor = finish(cfg, st);
+    const pick = (id: string) => { setFocus(id); if (tab === 'buttons') setSel(id); };
+    const spots: Spot[] = tab === 'buttons'
+      ? (['middle', 'shift', 'thumb', 'forward', 'back', 'gesture'] as const).map(id => ({
+        id, at: ANCHORS[id], side: (['thumb', 'forward', 'back', 'gesture'].includes(id) ? 'l' : 'r') as 'l' | 'r', title: PARTS[id].name,
+        lines: [id === 'thumb' ? thumbName(m.thumb) : describe(m.buttons[id] ?? { type: 'default' }, cfg.profiles)],
+      }))
+      : [
+        { id: 'wheel', at: ANCHORS.wheel, side: 'r', title: 'Scroll wheel', lines: [m.ratchet ? (m.smartshift ? `SmartShift, force ${Math.min(100, m.threshold)}` : 'Ratchet') : 'Free spin', m.wheel_invert ? 'Reversed' : 'Standard direction'] },
+        { id: 'thumb', at: ANCHORS.thumb, side: 'l', title: 'Thumb wheel', lines: [thumbName(m.thumb), m.thumb === 'native' ? 'Windows default' : `Speed ${m.thumb_speed}x${m.thumb_invert ? ', reversed' : ''}`] },
+        { id: 'pointer', at: ANCHORS.pointer, side: 'r', title: 'Pointer speed', lines: [`${m.dpi} DPI`] },
+      ];
+    const cur = focus;
+    const view = cur ? closeView(cur) : tab === 'buttons' ? OVERVIEW : TOPVIEW;
+    const ps: Record<string, [string, string, React.ReactNode]> = {
+      wheel: ['Scroll wheel', 'MagSpeed wheel on top', wheel],
+      thumb: ['Thumb wheel', 'The steel wheel on the side', thumb],
+      pointer: ['Pointer speed', 'Sensor resolution', <DpiSlider label="Pointer speed" value={m.dpi} range={st.dpi_range} onChange={v => set(x => { x.dpi = v; })} />],
+    };
+    return (
+      <div className="detail">
+        {rail}
+        <div className="bench studio">
+          <div className="stage3d">
+            <Mouse3D color={color} view={view} spots={spots} selected={cur ?? undefined} pressed={st.pressed} onPick={pick} />
+            {cur && <button className="btn overview" onClick={() => setFocus(null)}><ArrowLeft size={14} /> Whole mouse</button>}
+            <p className="stage-hint">Drag to turn it, double-click to straighten it.</p>
+          </div>
+          <section className="scroll inspect">
+            {tab === 'buttons' ? (cur ? <>
+              <h2>{PARTS[cur].name}</h2>
+              <p className="hint">{PARTS[cur].hint}</p>
+              {cur === 'thumb' ? thumb : <ActionEditor key={st.profile + cur} kind={cur === 'gesture' ? 'gesture' : 'button'} boot={boot} profiles={cfg.profiles} value={m.buttons[cur] ?? { type: 'default' }} onChange={a => set(x => { x.buttons[cur] = a; })} />}
+            </> : <PartList items={spots} onPick={pick} title="Buttons" hint="Pick a button on the mouse or in this list." />)
+              : (cur && ps[cur] ? <><h2>{ps[cur][0]}</h2><p className="hint">{ps[cur][1]}</p>{ps[cur][2]}</> : <PartList items={spots} onPick={pick} title="Point and scroll" hint="Pick a wheel or the pointer." />)}
+          </section>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="detail">
-      <Rail value={tab} onChange={setTab} items={[['buttons', 'Buttons', MousePointerClick], ['pointer', 'Pointer and wheel', Gauge]]} />
+      {rail}
       {tab === 'buttons' ? (
         <div className="bench">
           <div className="scroll stage"><Mouse buttons={m.buttons} thumb={thumbName(m.thumb)} selected={sel} pressed={st.pressed} profiles={cfg.profiles} onPick={setSel} /></div>
@@ -339,18 +408,23 @@ function MousePage({ boot, cfg, st, profile, editProfile }: Ctx) {
       ) : (
         <div className="scroll"><div className="page cols">
           <div className="stack">
-            <Card title="Pointer" icon={Gauge}><Slider label="Pointer speed" unit=" DPI" min={200} max={4000} step={50} value={m.dpi} onChange={v => set(x => { x.dpi = v; })} /></Card>
-            <Card title="Main wheel" icon={MousePointerClick}>
-              <Segments wide label="Wheel mode" value={m.ratchet ? 'r' : 'f'} options={[['r', 'Ratchet'], ['f', 'Free spin']]} onChange={v => set(x => { x.ratchet = v === 'r'; })} />
-              <Toggle label="SmartShift" hint="Releases the ratchet on a fast spin" value={m.smartshift} disabled={!m.ratchet} onChange={v => set(x => { x.smartshift = v; })} />
-              <Slider label="SmartShift force" min={1} max={100} value={Math.min(100, m.threshold)} disabled={!m.smartshift || !m.ratchet} onChange={v => set(x => { x.threshold = v; })} />
-              <Toggle label="Reverse main wheel" value={m.wheel_invert} onChange={v => set(x => { x.wheel_invert = v; })} />
-            </Card>
+            <Card title="Pointer" icon={Gauge}><DpiSlider label="Pointer speed" value={m.dpi} range={st.dpi_range} onChange={v => set(x => { x.dpi = v; })} /></Card>
+            <Card title="Main wheel" icon={MousePointerClick}>{wheel}</Card>
           </div>
           <Card title="Thumb wheel" icon={Repeat2}>{thumb}</Card>
         </div></div>
       )}
     </div>
+  );
+}
+
+function PartList({ items, onPick, title, hint }: { items: Spot[]; onPick: (id: string) => void; title: string; hint: string }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      <p className="hint">{hint}</p>
+      <div className="partlist">{items.map(s => <button key={s.id} onClick={() => onPick(s.id)}><span><b>{s.title}</b>{s.lines.map((l, i) => <small key={i}>{l}</small>)}</span><ChevronRight size={16} /></button>)}</div>
+    </>
   );
 }
 
@@ -400,6 +474,7 @@ function SettingsPage({ boot, cfg, st, edit, fail }: Ctx) {
     <div className="scroll"><div className="page cols">
       <div className="stack"><Card title="Appearance" icon={Palette}>
         <Segments wide label="Theme" value={cfg.theme} options={[['light', 'Light'], ['dark', 'Dark']]} onChange={v => edit(c => { c.theme = v; })} />
+        <div className="field"><b>Mouse colour</b><Segments wide label="Mouse colour" value={cfg.mouse_color ?? 'auto'} options={[['auto', st.mouse_color ? `Auto (${st.mouse_color === 'graphite' ? 'Graphite' : 'Mid Grey'})` : 'Auto'], ['midgrey', 'Mid Grey'], ['graphite', 'Graphite']]} onChange={v => edit(c => { c.mouse_color = v as Config['mouse_color']; })} /></div>
         </Card><Card title="Keyboard lights when idle" icon={Moon}>
         
         <Select label="Dim after" value={String(cfg.sleep.dim_secs)} options={times(cfg.sleep.dim_secs)} onChange={v => edit(c => { c.sleep.dim_secs = +v; })} />

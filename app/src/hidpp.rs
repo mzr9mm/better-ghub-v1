@@ -1,4 +1,4 @@
-//! HID++ 2.0 request/response channel over one receiver or one wired device.
+//! HID++ 2.0 request/response channel over one receiver, one wired device or one Bluetooth device.
 //!
 //! Each channel owns reader threads for the short (0x10) and long (0x11) collections. A reply is
 //! accepted only when device, feature, function and a per-request software id all match, so a late
@@ -118,10 +118,9 @@ pub struct Channel {
 impl Channel {
     /// Opens the HID++ collections of the interface with product id `pid`.
     pub fn open(pid: u16, sink: impl Fn(PpEvent) + Send + Sync + 'static) -> Result<Arc<Self>, String> {
-        let tag = format!("pid_{pid:04x}");
         let infos: Vec<HidInfo> = hid::list_paths()
             .iter()
-            .filter(|p| p.to_ascii_lowercase().contains(&tag))
+            .filter(|p| hid::pid_of(p) == Some(pid))
             .filter_map(|p| hid::describe(p))
             .filter(|i| i.usage_page == 0xFF00 || i.usage_page == 0xFF43)
             .collect();

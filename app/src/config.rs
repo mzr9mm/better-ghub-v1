@@ -192,6 +192,8 @@ pub struct Config {
     pub favorites: Vec<String>,
     /// The first profile is the default one and always exists.
     pub profiles: Vec<Profile>,
+    /// Finish of the mouse picture: "auto" (read from the mouse), "midgrey" or "graphite".
+    pub mouse_color: String,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -201,7 +203,7 @@ impl Default for Config {
         p.banks[0].gkeys = [keys(&["lctrl", "lshift", "esc"]), Action::Default, keys(&["f3"]), keys(&["f4"]), keys(&["f5"])];
         p.banks[1].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Aurora, ..Default::default() };
         p.banks[2].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Ripple, a: [255, 255, 255], b: [0, 110, 255], ..Default::default() };
-        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p] }
+        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p], mouse_color: "auto".into() }
     }
 }
 
@@ -245,7 +247,8 @@ impl Config {
         }
         self.brightness = self.brightness.min(100);
         for p in &mut self.profiles {
-            p.mouse.dpi = p.mouse.dpi.clamp(200, 4000) / 50 * 50;
+            // Any value; the mouse driver rounds it to what the sensor can do.
+            p.mouse.dpi = p.mouse.dpi.clamp(50, 26000);
             p.mouse.threshold = p.mouse.threshold.clamp(1, 254);
             if !p.mouse.thumb_speed.is_finite() {
                 p.mouse.thumb_speed = 1.0;

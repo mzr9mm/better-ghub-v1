@@ -8,7 +8,7 @@ use crate::config::{self, Action, Config, LightMode, Lighting, MouseCfg, Step, T
 use crate::eve;
 use crate::g915::{self, Battery, G915};
 use crate::hid;
-use crate::hidpp::{Channel, PpEvent};
+use crate::hidpp::{Channel, PpError, PpEvent};
 use crate::hooks::{self, Hook, KeyEvent};
 use crate::layout::{self, KEYS};
 use crate::lighting::{self, Frame};
@@ -49,6 +49,10 @@ pub struct State {
     pub ghub: bool,
     pub options: bool,
     pub fps: u32,
+    /// Connected mouse's DPI range: lowest, highest, step.
+    pub dpi_range: (u16, u16, u16),
+    /// Finish read from the mouse ("midgrey" / "graphite"), when known.
+    pub mouse_color: Option<String>,
     pub notice: String,
     pub notice_id: u64,
     /// Controls seen physically pressed, so the UI can show them live.
@@ -118,6 +122,8 @@ impl Engine {
                 ghub: false,
                 options: false,
                 fps: 0,
+                dpi_range: mx3::DPI_FALLBACK,
+                mouse_color: None,
                 notice: String::new(),
                 notice_id: 0,
                 pressed: vec![],
@@ -342,6 +348,7 @@ impl Engine {
 
     fn manager(self: Arc<Self>) {
         let mut chans: HashMap<u16, Arc<Channel>> = HashMap::new();
+        let (mut not_kb, mut not_ms) = (Vec::<u16>::new(), Vec::<u16>::new());
         let (mut scan, mut batt, mut conf) = (Instant::now() - Duration::from_secs(99), Instant::now(), Instant::now() - Duration::from_secs(99));
         while !self.quit.load(SeqCst) {
             std::thread::sleep(Duration::from_millis(60));
@@ -360,10 +367,17 @@ impl Engine {
 
             if self.rescan.swap(false, SeqCst) || scan.elapsed() > Duration::from_secs(3) {
                 scan = Instant::now();
-                let paths: Vec<String> = hid::list_paths().iter().map(|p| p.to_lowercase()).collect();
-                let here = |pid: u16| paths.iter().any(|p| p.contains(&format!("pid_{pid:04x}")));
-                self.scan_keyboard(&mut chans, &here);
-                self.scan_mouse(&mut chans, &here);
+                let mut pids: Vec<u16> = hid::list_paths().iter().filter_map(|p| hid::pid_of(p)).collect();
+                pids.sort();
+                pids.dedup();
+                let here = |pid: u16| pids.contains(&pid);
+                // Bluetooth devices each have their own id, so try every one present; remember which
+                // turned out not to be a keyboard / mouse until it goes away.
+                let bt: Vec<u16> = pids.iter().copied().filter(|&p| hid::is_bluetooth(p)).collect();
+                not_kb.retain(|p| bt.contains(p));
+                not_ms.retain(|p| bt.contains(p));
+                self.scan_keyboard(&mut chans, &here, &bt, &mut not_kb);
+                self.scan_mouse(&mut chans, &here, &bt, &mut not_ms);
             }
 
             if self.hands_off() { continue; }
@@ -390,8 +404,9 @@ impl Engine {
                     match m.apply(&c) {
                         Ok(()) => {
                             let own: Vec<&str> = c.buttons.iter().filter(|b| *b.1 != Action::Default).map(|b| b.0.as_str()).collect();
-                            self.log(format!("Mouse set: {} DPI, thumb wheel {:?}, own buttons: {}", c.dpi, c.thumb, own.join(" ")));
-                            self.update(|s| { s.dpi = c.dpi; s.ratchet = c.ratchet; });
+                            let got = m.dpi().map_or("?".into(), |v| v.to_string());
+                            self.log(format!("Mouse set: {} DPI (mouse reads {got}), thumb wheel {:?}, own buttons: {}", c.dpi, c.thumb, own.join(" ")));
+                            self.update(|s| { s.dpi = mx3::snap_dpi(c.dpi, m.dpi_range); s.ratchet = c.ratchet; });
                         }
                         Err(e) => {
                             self.log(format!("Mouse setup: {e}"));
@@ -411,7 +426,7 @@ impl Engine {
         }
     }
 
-    fn scan_keyboard(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool) {
+    fn scan_keyboard(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool, bt: &[u16], not_kb: &mut Vec<u16>) {
         if let Some(k) = self.keyboard() {
             let upgrade = !k.wired && here(g915::PID_WIRED);
             if k.ch.alive() && here(k.ch.pid) && !upgrade { return; }
@@ -420,10 +435,19 @@ impl Engine {
             self.update(|s| s.keyboard.connected = false);
             self.log("Keyboard disconnected");
         }
-        for pid in [g915::PID_WIRED, g915::PID_LIGHTSPEED] {
+        let mouse_pid = self.mouse().map(|m| m.ch.pid);
+        let bt: Vec<u16> = bt.iter().copied().filter(|p| !not_kb.contains(p) && Some(*p) != mouse_pid).collect();
+        for pid in [g915::PID_WIRED, g915::PID_LIGHTSPEED].into_iter().chain(bt) {
             if !here(pid) { chans.remove(&pid); continue; }
             let Some(ch) = self.open(chans, pid, false) else { continue };
-            let Ok(k) = G915::connect(ch) else { continue };
+            let k = match G915::connect(ch) {
+                Ok(x) => x,
+                Err(e) => {
+                    // Only a device that answered and is something else is skipped until it goes away.
+                    if hid::is_bluetooth(pid) { chans.remove(&pid); if matches!(e, PpError::Io(_)) { not_kb.push(pid); } }
+                    continue;
+                }
+            };
             let k = Arc::new(k);
             let b = k.battery();
             let list: Vec<String> = k.features().iter().map(|(id, i)| format!("{id:04X}@{i}")).collect();
@@ -431,16 +455,17 @@ impl Engine {
             if self.cfg.read().unwrap().brightness == 0 {
                 if let Ok(v) = k.brightness() { self.cfg.write().unwrap().brightness = v.max(1); self.cfg_version.fetch_add(1, SeqCst); }
             }
-            let wired = k.wired;
+            let link = k.link_name();
+            self.log(format!("Keyboard link: {link}"));
             *self.kb.write().unwrap() = Some(k);
-            self.update(|s| s.keyboard = DeviceState { connected: true, name: "G915".into(), link: if wired { "USB cable" } else { "Lightspeed" }.into(), battery: b });
+            self.update(|s| s.keyboard = DeviceState { connected: true, name: "G915".into(), link: link.into(), battery: b });
             self.kb_ready.store(false, SeqCst);
             self.kb_init.store(true, SeqCst);
             return;
         }
     }
 
-    fn scan_mouse(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool) {
+    fn scan_mouse(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool, bt: &[u16], not_ms: &mut Vec<u16>) {
         if let Some(m) = self.mouse() {
             if m.ch.alive() && here(m.ch.pid) { return; }
             *self.ms.write().unwrap() = None;
@@ -448,16 +473,32 @@ impl Engine {
             self.update(|s| s.mouse.connected = false);
             self.log("Mouse disconnected");
         }
-        for &pid in mx3::PIDS {
+        let kb_pid = self.keyboard().map(|k| k.ch.pid);
+        let bt: Vec<u16> = bt.iter().copied().filter(|p| !not_ms.contains(p) && Some(*p) != kb_pid).collect();
+        for pid in mx3::PIDS.iter().copied().chain(bt) {
             if !here(pid) { chans.remove(&pid); continue; }
             let Some(ch) = self.open(chans, pid, true) else { continue };
-            let Ok(m) = Mx3::connect(ch) else { continue };
+            let m = match Mx3::connect(ch) {
+                Ok(x) => x,
+                Err(e) => {
+                    // Only a device that answered and is something else is skipped until it goes away.
+                    if hid::is_bluetooth(pid) { chans.remove(&pid); if matches!(e, PpError::Io(_)) { not_ms.push(pid); } }
+                    continue;
+                }
+            };
             let m = Arc::new(m);
             let b = m.battery();
             self.log(format!("Mouse connected: {} (slot {}, {:.1} wheel units per step)", m.name, m.dev, m.thumb_unit));
-            let (name, link) = (m.name.clone(), if pid == 0xC548 { "Bolt" } else { "Unifying" });
+            let link = if hid::is_bluetooth(pid) { "Bluetooth" } else if pid == 0xC548 { "Bolt" } else { "Unifying" };
+            self.log(format!("Mouse link: {link} ({pid:04X})"));
+            let name = m.name.clone();
+            let range = m.dpi_range;
+            self.log(format!("Mouse DPI: {} to {}, every {}", range.0, range.1, range.2));
+            let model = m.model();
             *self.ms.write().unwrap() = Some(m);
-            self.update(|s| s.mouse = DeviceState { connected: true, name, link: link.into(), battery: b });
+            let color = model.and_then(|(_, ext)| mx3::finish(ext));
+            self.log(format!("Mouse model: {}", model.map_or("unknown".into(), |(id, ext)| format!("{id:04X}, extended id {ext}, {}", color.unwrap_or("finish not known")))));
+            self.update(|s| { s.mouse = DeviceState { connected: true, name, link: link.into(), battery: b }; s.dpi_range = range; s.mouse_color = color.map(Into::into); });
             self.ms_apply.store(true, SeqCst);
             return;
         }
@@ -499,6 +540,8 @@ impl Engine {
         match e {
             PpEvent::Gone => self.rescan.store(true, SeqCst),
             PpEvent::Link { up, .. } => {
+                // Only the Lightspeed receiver announces links; a keyboard on cable or Bluetooth is not behind it.
+                if self.keyboard().is_some_and(|k| k.wired || k.bt) { return; }
                 self.log(format!("Keyboard link {}", if up { "up" } else { "down" }));
                 if !up {
                     if self.keyboard().is_some_and(|k| !k.wired) {
@@ -698,7 +741,7 @@ impl Engine {
         let Some(e) = e else { return };
         let dpi = |v: u16| {
             if let Some(m) = self.mouse() {
-                match m.set_dpi(v) { Ok(()) => self.update(|s| s.dpi = v), Err(e) => self.log(format!("DPI: {e}")) }
+                match m.set_dpi(v) { Ok(()) => self.update(|s| s.dpi = mx3::snap_dpi(v, m.dpi_range)), Err(e) => self.log(format!("DPI: {e}")) }
             }
         };
         match e {
@@ -761,7 +804,7 @@ impl Engine {
     fn retake(&self, k: &G915, why: &str) {
         let power = k.power();
         let r = k.retake_lights();
-        self.log(format!("Lighting control lost ({why}), {}: power {power:?}, {:.0} s since any input, battery {}; taken back: {r:?}", if k.wired { "cable" } else { "Lightspeed" },
+        self.log(format!("Lighting control lost ({why}), {}: power {power:?}, {:.0} s since any input, battery {}; taken back: {r:?}", k.link_name(),
             system::idle_secs(), self.state().keyboard.battery.map_or("?".into(), |b| format!("{}%", b.percent))));
     }
 

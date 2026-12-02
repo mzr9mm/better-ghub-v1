@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Circle, CircleDot, Keyboard as KeyIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
 import { codeToId, describe, hex, invoke, keyName, unhex, type Action, type Boot, type Profile, type Rgb, type Step } from './api';
+import { GESTURES, QUICK, quickName } from './quick';
 
 export function Toggle({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
@@ -18,6 +19,40 @@ export function Slider({ label, value, min, max, step = 1, unit = '', onChange, 
     <label className={'slider' + (disabled ? ' off' : '')}>
       <span><b>{label}</b><output>{value}{unit}</output></span>
       <input type="range" min={min} max={max} step={step} value={value} disabled={disabled} style={{ '--p': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties} onChange={e => onChange(+e.target.value)} />
+    </label>
+  );
+}
+/** The connected mouse's DPI range; App keeps it current. */
+export const mouseDpi = { range: [200, 4000, 50] as [number, number, number] };
+const NOTCHES = [400, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4000, 6400, 8000, 12000, 16000, 25600];
+export function snapDpi(v: number, [lo, hi, step]: [number, number, number] = mouseDpi.range) {
+  return Math.min(hi, lo + Math.round((Math.min(hi, Math.max(lo, v)) - lo) / step) * step);
+}
+/** DPI slider: notches at the usual values that pull the thumb while dragging, any step in between
+ *  with the arrow keys or the number box. */
+export function DpiSlider({ label, value, onChange, range = mouseDpi.range }: { label: string; value: number; onChange: (v: number) => void; range?: [number, number, number] }) {
+  const [lo, hi, step] = range;
+  const drag = useRef(false);
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const notches = [lo, ...NOTCHES.filter(n => n > lo && n < hi), hi];
+  const pos = (v: number) => ((v - lo) / (hi - lo)) * 100;
+  // Pull to a notch within 1.5 % of the track, but never further than two steps.
+  const pull = Math.max(step, Math.min(2 * step, (hi - lo) * 0.015));
+  const labelled = notches.filter((n, i) => i === 0 || i === notches.length - 1 || notches.slice(0, i).every(p => pos(n) - pos(p) >= 9) && pos(hi) - pos(n) >= 9);
+  const commit = () => { const n = parseInt(text, 10); if (Number.isFinite(n)) { const v = snapDpi(n, range); onChange(v); setText(String(v)); } else setText(String(value)); };
+  return (
+    <label className="slider dpi">
+      <span><b>{label}</b><span className="dpi-num"><input inputMode="numeric" aria-label={label + ' value'} value={text} onChange={e => setText(e.target.value.replace(/\D/g, ''))} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} /> DPI</span></span>
+      <input type="range" min={lo} max={hi} step={step} value={value} style={{ '--p': `${pos(value)}%` } as React.CSSProperties}
+        onPointerDown={() => { drag.current = true; }} onPointerUp={() => { drag.current = false; }} onBlur={() => { drag.current = false; }}
+        onChange={e => { let v = +e.target.value; if (drag.current) { const n = notches.find(n => Math.abs(n - v) <= pull); if (n !== undefined) v = n; } onChange(v); }} />
+      <div className="notches" aria-hidden="true">
+        {notches.map(n => <i key={n} className={n === value ? 'on' : ''} style={{ left: `${pos(n)}%` }} />)}
+      </div>
+      <div className="notch-labels">
+        {labelled.map(n => <button type="button" key={n} className={n === value ? 'on' : ''} style={{ left: `${pos(n)}%` }} onClick={e => { e.preventDefault(); onChange(n); }}>{n}</button>)}
+      </div>
     </label>
   );
 }
@@ -141,11 +176,24 @@ export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: 
     ['Devices', [['profile', 'Switch profile'], ['bank', 'Switch M bank'], ['dpiCycle', 'Cycle DPI'], ...(nested || kind === 'wheel' ? [] : [['dpiShift', 'DPI while held'] as [string, string]]), ['wheelMode', 'Ratchet / free spin'], ['lightsToggle', 'Lights on / off']]],
   ];
   const a = value;
+  const quick = kind !== 'wheel' && a.type !== 'gesture';
   return (
     <div className="editor">
-      <select className="kind" aria-label="Action" value={a.type} onChange={e => onChange(FRESH[e.target.value]())}>
+      {quick && <QuickPicker value={a} onChange={onChange} nested={nested} />}
+      {kind === 'gesture' && !nested && (
+        <select className="kind" aria-label="Gesture set" value={a.type === 'gesture' ? quickName(a) ?? 'custom' : 'none'} onChange={e => {
+          const g = GESTURES.find(x => x.name === e.target.value);
+          if (g) onChange(structuredClone(g.a)); else if (e.target.value === 'custom' && a.type !== 'gesture') onChange(FRESH.gesture()); else if (e.target.value === 'none') onChange({ type: 'default' });
+        }}>
+          <option value="none">No gestures (a plain button)</option>
+          <optgroup label="Gesture sets">{GESTURES.map(g => <option key={g.name} value={g.name}>{g.name}</option>)}</optgroup>
+          <option value="custom">Custom gestures</option>
+        </select>
+      )}
+      {quick && <b className="sub-title">Or build your own</b>}
+      {a.type !== 'gesture' && <select className="kind" aria-label="Action" value={a.type} onChange={e => onChange(FRESH[e.target.value]())}>
         {groups.map(([g, o]) => <optgroup key={g} label={g}>{o.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</optgroup>)}
-      </select>
+      </select>}
       {a.type === 'keys' && <KeyCapture keys={a.keys} extra={boot.extra} onChange={keys => onChange({ ...a, keys })} />}
       {a.type === 'macro' && <MacroEditor a={a} onChange={onChange} />}
       {a.type === 'text' && <textarea rows={3} aria-label="Text" placeholder="Text to type" value={a.text} onChange={e => onChange({ ...a, text: e.target.value })} />}
@@ -155,9 +203,38 @@ export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: 
       {a.type === 'profile' && <select aria-label="Profile" value={a.id} onChange={e => onChange({ ...a, id: e.target.value })}>{profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
       {a.type === 'bank' && <select aria-label="Bank" value={a.bank} onChange={e => onChange({ ...a, bank: +e.target.value })}>{[0, 1, 2].map(b => <option key={b} value={b}>M{b + 1}</option>)}</select>}
       {a.type === 'dpiCycle' && <DpiList steps={a.steps} onChange={steps => onChange({ ...a, steps })} />}
-      {a.type === 'dpiShift' && <Slider label="While held" unit=" DPI" min={200} max={4000} step={50} value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} />}
+      {a.type === 'dpiShift' && <DpiSlider label="While held" value={a.dpi} onChange={dpi => onChange({ ...a, dpi })} />}
       {a.type === 'gesture' && <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} />}
       {!nested && !['default', 'disabled', 'gesture'].includes(a.type) && <TestButton a={a} />}
+    </div>
+  );
+}
+/** Searchable list of ready-made actions, like the Actions panel of Options+. */
+function QuickPicker({ value, onChange, nested }: { value: Action; onChange: (a: Action) => void; nested?: boolean }) {
+  const [q, setQ] = useState('');
+  const [all, setAll] = useState(false);
+  const cur = quickName(value);
+  const t = q.trim().toLowerCase();
+  const hits = QUICK.filter(x => !t || (x.name + ' ' + (x.find ?? '') + ' ' + x.group).toLowerCase().includes(t));
+  const shown = t || all ? hits : hits.filter(x => x.group === 'Recommended' || x.name === cur);
+  const groups = [...new Set(shown.map(x => x.group))];
+  return (
+    <div className={'quick' + (nested ? ' nested' : '')}>
+      <input type="search" placeholder="Search actions" aria-label="Search actions" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="quick-list" role="radiogroup" aria-label="Actions">
+        {groups.map(g => (
+          <div key={g}>
+            <b>{g}</b>
+            {shown.filter(x => x.group === g).map(x => (
+              <button key={x.name} role="radio" aria-checked={cur === x.name} className={cur === x.name ? 'on' : ''} onClick={() => onChange(structuredClone(x.a))}>
+                <i />{x.name}
+              </button>
+            ))}
+          </div>
+        ))}
+        {!shown.length && <p className="hint">Nothing matches. Build it below.</p>}
+      </div>
+      {!t && <button className="link" onClick={() => setAll(!all)}>{all ? 'Fewer actions' : `All ${QUICK.length} actions`}</button>}
     </div>
   );
 }
@@ -176,8 +253,9 @@ function GestureEditor({ a, onChange, boot, profiles }: { a: Extract<Action, { t
 }
 function DpiList({ steps, onChange }: { steps: number[]; onChange: (s: number[]) => void }) {
   const [t, set] = useState(steps.join(', '));
-  const commit = () => { const v = t.split(/[\s,;]+/).map(Number).filter(n => n >= 200 && n <= 4000).map(n => Math.round(n / 50) * 50); if (v.length) onChange(v); set((v.length ? v : steps).join(', ')); };
-  return <label className="field"><b>Steps (200 to 4000)</b><input value={t} onChange={e => set(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} /></label>;
+  const [lo, hi] = mouseDpi.range;
+  const commit = () => { const v = t.split(/[\s,;]+/).map(Number).filter(n => n >= lo && n <= hi).map(n => snapDpi(n)); if (v.length) onChange(v); set((v.length ? v : steps).join(', ')); };
+  return <label className="field"><b>Steps ({lo} to {hi})</b><input value={t} onChange={e => set(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} /></label>;
 }
 function TestButton({ a }: { a: Action }) {
   const [n, set] = useState(0);
