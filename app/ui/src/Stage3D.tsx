@@ -14,21 +14,24 @@ import { onFrame } from './frames';
 export type MouseColor = 'midgrey' | 'graphite';
 export type V3 = [number, number, number];
 /** Camera around `target`: azimuth from the front (+z, where the user sits), elevation, distance. Degrees, metres. */
-export interface View { target: V3; az: number; el: number; dist: number }
+export interface View { target: V3; az: number; el: number; dist: number; /** Width and depth (m) to fit in the slot: sets the distance. */ fit?: [number, number] }
 /** A callout pinned to a point: `at` in the space of `on` (mouse model space by default), or the top of a key. */
-export interface Spot { id: string; at?: V3; on?: 'mouse' | 'world'; key?: string; side: 'l' | 'r'; title: string; lines: ReactNode[]; icon?: ReactNode }
+export interface Spot { id: string; at?: V3; on?: 'mouse' | 'world'; key?: string; side: 'l' | 'r' | 't'; title: string; lines: ReactNode[]; icon?: ReactNode }
 
 // ---- where things stand on the desk ------------------------------------------------------------
 
 const U = 0.01905;                  // key pitch
-const MAT_T = 0.003;                // desk mat thickness: both devices stand on it
+export const MAT_T = 0.003;                // desk mat thickness: both devices stand on it
 const KB_TOP = MAT_T + 0.0195;      // top of the caps
 /** Mouse placement: right of the keyboard, turned to face away from the user, a little angled. */
 const MOUSE_AT: V3 = [0.335, MAT_T, 0.035];
 const MOUSE_TURN = 180 - 7;
 const rad = THREE.MathUtils.degToRad;
 /** Spot strength over each connected device (candela). */
-const SPOT = { kb: 2.4, mouse: 4.5 };
+const SPOT = { kb: 1.6, mouse: 1.8 };
+/** The desk pad: size and centre. */
+export const PAD: [number, number] = [1.0, 0.5];
+export const PAD_AT: V3 = [0.1, MAT_T, 0.07];
 
 /** A point on the keyboard from layout units (the layout of app/src/layout.rs). */
 export function kbPoint(x: number, y: number, up = KB_TOP): V3 { return [(x - 11.97) * U, up, (y - 3.57) * U]; }
@@ -44,8 +47,12 @@ export function mouseView(v: View): View { return { target: mousePoint(v.target)
 
 export interface Scene {
   view: View; spots?: Spot[]; selected?: string; idle?: boolean;
-  /** The desk view (Home): a soft spot over each connected device. Close-ups go without, so the caps stay black. */
+  /** A soft spot over each connected device (on unless false). */
   lit?: boolean;
+  /** Lines printed on the pad, bottom right. */
+  padText?: string[];
+  /** The mouse nudges up, right, down, left in turn (gesture help). */
+  nudge?: boolean;
   onPick?: (id: string) => void;
   /** Click (or drag over) keys. */
   onKey?: (id: string, drag: boolean) => void;
@@ -68,11 +75,11 @@ const store = {
 };
 
 /** Where a page wants the desk. Renders an empty box the desk is drawn over. */
-export function StageSlot({ className, ...scene }: Scene & { className?: string }) {
+export function StageSlot({ className, children, ...scene }: Scene & { className?: string; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { store.set(ref.current!, scene); });
   useEffect(() => { const el = ref.current!; return () => store.clear(el); }, []);
-  return <div ref={ref} className={'stage-slot' + (className ? ' ' + className : '')} />;
+  return <div ref={ref} className={'stage-slot' + (className ? ' ' + className : '')}>{children}</div>;
 }
 
 // ---- assets ------------------------------------------------------------------------------------
@@ -153,7 +160,7 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 /** Brushed aluminium: fine streaks along x, used as roughness (and a whisper of colour). */
 function brushedTex() {
   const t = canvasTex(8, 1024, g => {
-    for (let y = 0; y < 1024; y++) { const v = 120 + Math.random() * 70 + (Math.random() < 0.04 ? 40 : 0); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, y, 8, 1); }
+    for (let y = 0; y < 1024; y++) { const v = 150 + Math.random() * 55 + (Math.random() < 0.06 ? 45 : 0) - (Math.random() < 0.05 ? 40 : 0); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, y, 8, 1); }
   }, false);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
 }
@@ -165,7 +172,15 @@ function glowTex() {
     g.fillStyle = r; g.fillRect(0, 0, 64, 64);
   });
 }
-/** The desk: oiled walnut planks running left to right. */
+/** The desk baked in Blender (tools/desk/make_desk.py): one seamless tile, 0.48 m square. */
+const DESK_TILE = 0.48;
+function deskBaked(mat: THREE.MeshStandardMaterial, size: number, onLoad: () => void) {
+  const l = new THREE.TextureLoader();
+  const set = (t: THREE.Texture, srgb: boolean) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(size / DESK_TILE, size / DESK_TILE); t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; };
+  l.load('desk/desk_color.jpg', t => { set(t, true); mat.map = t; mat.color.set('#c8c2ba'); mat.needsUpdate = true; onLoad(); });
+  l.load('desk/desk_normal.png', t => { set(t, false); mat.normalMap = t; mat.normalScale.set(0.8, -0.8); mat.needsUpdate = true; onLoad(); });
+}
+/** Fallback desk: oiled walnut planks running left to right. */
 function deskTex() {
   const t = canvasTex(2048, 2048, g => {
     const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -256,7 +271,7 @@ export function Stage3D(props: Props) {
     const world = new THREE.Scene();
     const pm = new THREE.PMREMGenerator(renderer);
     world.environment = pm.fromScene(new RoomEnvironment(), 0.03).texture;
-    world.environmentIntensity = 0.16;
+    world.environmentIntensity = 0.035;
 
     // Lights: the Cycles studio, scaled to the desk. Soft key, strong cool rim from behind, warm
     // kicker from the right, a long strip for the highlight on the aluminium. The set turns with
@@ -266,34 +281,55 @@ export function Stage3D(props: Props) {
     const area = (color: string, power: number, w: number, h: number, at: V3) => {
       const l = new THREE.RectAreaLight(color, power, w, h); l.position.set(...at); l.lookAt(0.08, 0.02, 0); lights.add(l); return l;
     };
-    area('#fffaf2', 2.2, 0.8, 0.45, [-0.45, 0.95, 0.55]);
-    area('#c7dbff', 26, 0.9, 0.08, [0.1, 0.3, -0.95]);
-    area('#ffe2c2', 5, 0.25, 0.6, [0.95, 0.15, 0.1]);
-    area('#ffffff', 1.6, 1.1, 0.03, [0.05, 0.35, 0.6]);
-    const sun = new THREE.DirectionalLight('#ffffff', 0.3); sun.position.set(-0.4, 1, 0.5); lights.add(sun);
+    // Dim room: a low cool rim from behind, a warm low fill from the right. Nothing from above or
+    // from the camera's side, so flat metal never mirrors a light into the lens.
+    area('#c7dbff', 6, 0.9, 0.08, [0.1, 0.22, -0.95]);
+    area('#ffd9b0', 1.2, 0.25, 0.5, [1.0, 0.16, 0.05]);
+    area('#e8eeff', 0.35, 0.6, 0.4, [-1.0, 0.3, 0.2]);
     const cam = new THREE.PerspectiveCamera(28, 1, 0.005, 8);
 
     // Desk and mat.
     const wood = deskTex(); wood.wrapS = wood.wrapT = THREE.RepeatWrapping; wood.repeat.set(1.4, 1.4);
-    const desk = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.48, metalness: 0 }));
+    const deskMat = new THREE.MeshStandardMaterial({ map: wood, roughness: 0.84, metalness: 0 });
+    deskBaked(deskMat, 3.36, () => { dirty = true; });
+    const desk = new THREE.Mesh(new THREE.PlaneGeometry(3.36, 3.36), deskMat);
     desk.rotation.x = -Math.PI / 2; desk.position.set(0.1, 0, 0.03); world.add(desk);
     // A large felt desk pad with a stitched edge.
-    const PAD: [number, number] = [1.0, 0.42];
     const matGeo = new THREE.ExtrudeGeometry(roundedShape(PAD[0], PAD[1], 0.028), { depth: MAT_T - 0.0016, bevelEnabled: true, bevelThickness: 0.0008, bevelSize: 0.0012, bevelSegments: 2 });
     matGeo.rotateX(-Math.PI / 2);
-    const felt = new THREE.MeshStandardMaterial({ color: '#131416', roughness: 0.97 });
+    const felt = new THREE.MeshStandardMaterial({ color: '#17181b', roughness: 0.97 });
     const mat = new THREE.Mesh(matGeo, felt);
-    mat.position.set(0.1, 0.0008, 0.03); world.add(mat);
+    mat.position.set(PAD_AT[0], 0.0008, PAD_AT[2]); world.add(mat);
     const stitch = new THREE.Mesh(new THREE.ShapeGeometry(roundedShape(PAD[0] - 0.008, PAD[1] - 0.008, 0.024)), new THREE.MeshStandardMaterial({ color: '#2c2d31', roughness: 1 }));
     const inner = new THREE.Mesh(new THREE.ShapeGeometry(roundedShape(PAD[0] - 0.014, PAD[1] - 0.014, 0.021)), felt);
-    for (const [m, y] of [[stitch, MAT_T + 0.00005], [inner, MAT_T + 0.0001]] as const) { m.rotation.x = -Math.PI / 2; m.position.set(0.1, y, 0.03); world.add(m); }
-    // Each device has its own soft spot from above, on while the device is connected.
-    const spot = (x: number, z: number, angle: number) => {
-      const l = new THREE.SpotLight('#fff4e6', 0, 1.8, rad(angle), 1, 1.6);
-      // High from the back left, where no camera of the app stands opposite: the spot never shows as glare.
-      l.position.set(x - 0.4, 0.62, z - 0.3); l.target.position.set(x, 0, z + 0.02); world.add(l, l.target); return l;
+    for (const [m, y] of [[stitch, MAT_T + 0.00005], [inner, MAT_T + 0.0001]] as const) { m.rotation.x = -Math.PI / 2; m.position.set(PAD_AT[0], y, PAD_AT[2]); world.add(m); }
+    // Status printed into the pad, bottom right, like the maker's mark on a good desk mat.
+    const PRINT: [number, number] = [0.15, 0.072], PX = 1200 / PRINT[0] / 4000;   // PX: canvas pixels per print unit
+    const printCv = document.createElement('canvas'); printCv.width = 1200; printCv.height = Math.round(1200 * PRINT[1] / PRINT[0]);
+    const printTex = new THREE.CanvasTexture(printCv); printTex.colorSpace = THREE.SRGBColorSpace; printTex.anisotropy = 8;
+    const print = new THREE.Mesh(new THREE.PlaneGeometry(...PRINT), new THREE.MeshStandardMaterial({ map: printTex, transparent: true, roughness: 1, depthWrite: false }));
+    print.rotation.x = -Math.PI / 2; print.position.set(PAD_AT[0] + PAD[0] / 2 - 0.03 - PRINT[0] / 2, MAT_T + 0.00025, PAD_AT[2] + PAD[1] / 2 - 0.022 - PRINT[1] / 2); world.add(print);
+    let printed = '';
+    const printPad = (lines: string[]) => {
+      const k = lines.join('\n'); if (k === printed) return; printed = k;
+      const g = printCv.getContext('2d')!; g.clearRect(0, 0, printCv.width, printCv.height);
+      g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+      lines.forEach((t, i) => {
+        const first = i === 0;
+        g.font = first ? `600 ${Math.round(60 * PX)}px "Segoe UI Variable Display", "Segoe UI", sans-serif` : `500 ${Math.round(43 * PX)}px "Segoe UI Variable Text", "Segoe UI", sans-serif`;
+        if ('letterSpacing' in g) (g as unknown as { letterSpacing: string }).letterSpacing = `${Math.round((first ? 9 : 4) * PX)}px`;
+        g.fillStyle = first ? 'rgba(206,200,188,.78)' : 'rgba(170,166,158,.62)';
+        g.fillText(first ? t.toUpperCase() : t, 1190, (62 + i * 68) * PX);
+      });
+      printTex.needsUpdate = true; dirty = true;
     };
-    const kbSpot = spot(-0.01, 0.0, 24), mouseSpot = spot(MOUSE_AT[0], MOUSE_AT[2], 13);
+    // Each device has its own soft spot, on while the device is connected.
+    const spot = (x: number, z: number, angle: number) => {
+      const l = new THREE.SpotLight('#fff1e0', 0, 3.2, rad(angle), 1, 1.2);
+      // From the far left and fairly low: its mirror angle points right, where no camera stands.
+      l.position.set(x - 1.15, 0.85, z + 0.15); l.target.position.set(x, 0, z + 0.02); world.add(l, l.target); return l;
+    };
+    const kbSpot = spot(-0.01, 0.0, 17), mouseSpot = spot(MOUSE_AT[0], MOUSE_AT[2], 6);
     const shadowTex = canvasTex(128, 128, g => { const r = g.createRadialGradient(64, 64, 4, 64, 64, 64); r.addColorStop(0, 'rgba(0,0,0,.6)'); r.addColorStop(0.55, 'rgba(0,0,0,.25)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
     const shadow = (w: number, d: number) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })); s.rotation.x = -Math.PI / 2; s.position.y = MAT_T + 0.0003; return s; };
 
@@ -333,8 +369,9 @@ export function Stage3D(props: Props) {
       const model = g.clone(true);
       const brushed = brushedTex();
       const M = {
-        Deck: new THREE.MeshPhysicalMaterial({ color: '#5d6066', metalness: 1, roughness: 0.42, roughnessMap: brushed, anisotropy: 0.75, anisotropyRotation: 0 }),
-        Chamfer: new THREE.MeshStandardMaterial({ color: '#b9bcc2', metalness: 1, roughness: 0.32 }),
+        // Matte dark grey with a navy tint: the brushing is in the colour only, so no band of light runs across the board.
+        Deck: new THREE.MeshStandardMaterial({ color: '#4b5263', map: brushed, metalness: 0.08, roughness: 0.92 }),
+        Chamfer: new THREE.MeshStandardMaterial({ color: '#59606f', metalness: 0.25, roughness: 0.7 }),
         Body: new THREE.MeshStandardMaterial({ color: '#0f0f10', roughness: 0.55 }),
         Rubber: new THREE.MeshStandardMaterial({ color: '#0c0c0c', roughness: 0.9 }),
         Cap: new THREE.MeshStandardMaterial({ color: '#19191b', roughness: 0.72 }),
@@ -396,9 +433,9 @@ export function Stage3D(props: Props) {
         const c: Rgb = fixed ? (fixed[k.id] ?? [0, 0, 0]) : frame ? [frame[i * 3] ?? 0, frame[i * 3 + 1] ?? 0, frame[i * 3 + 2] ?? 0] : [0, 0, 0];
         ledColor(c, tmp).multiplyScalar(here);
         part.legend.emissive.copy(tmp);
-        (part.glow.material as THREE.MeshBasicMaterial).color.copy(tmp).multiplyScalar(0.85);
+        (part.glow.material as THREE.MeshBasicMaterial).color.copy(tmp).multiplyScalar(1.25);
         const usable = s?.onKey && s.usable ? s.usable(k.id) : true;
-        part.legend.emissiveIntensity = usable ? 1.1 : 0.3;
+        part.legend.emissiveIntensity = usable ? 1.7 : 0.4;
         if (s?.marked?.includes(k.id)) part.legend.emissive.lerp(new THREE.Color('#7db2ff'), 0.5);
       });
       bankMats.forEach((m, b) => m.emissive.copy(b === 3 ? (p.recording ? tmp.set('#ff3b3b') : black) : b === p.bank ? tmp.set('#fff34d') : tmp.set('#2a2a2c')).multiplyScalar(here));
@@ -416,9 +453,17 @@ export function Stage3D(props: Props) {
       return out.set(0, 0, 0);
     };
     // Callouts: dots on their points, labels in a column beside them, never overlapping.
-    const GAP = 10, MARGIN = 14, REACH = 46;
+    const GAP = 10, MARGIN = 14, REACH = 64;
     const layoutSpots = (spots: Spot[], w: number, h: number) => {
       const pts = spots.map(sp => { spotPoint(sp, v).project(cam); const n = tags.current.get(sp.id); return { sp, n, x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }; }).filter(p => p.n);
+      for (const p of pts.filter(p => p.sp.side === 't')) {
+        const n = p.n!, tag = n.querySelector('.tag') as HTMLElement, dot = n.querySelector('.dot') as HTMLElement, line = lines.current.get(p.sp.id);
+        const tw = tag.offsetWidth || 160, th = tag.offsetHeight || 54;
+        const x = Math.max(MARGIN, Math.min(w - MARGIN - tw, p.x - tw / 2)), y = Math.max(MARGIN, p.y - REACH - th);
+        tag.style.transform = `translate(${x}px, ${y}px)`;
+        dot.style.transform = `translate(${p.x}px, ${p.y}px)`;
+        line?.setAttribute('d', `M${p.x} ${y + th}V${p.y}`);
+      }
       for (const side of ['l', 'r'] as const) {
         const g = pts.filter(p => p.sp.side === side).sort((a, b) => a.y - b.y);
         if (!g.length) continue;
@@ -443,6 +488,20 @@ export function Stage3D(props: Props) {
           line?.setAttribute('d', `M${ex} ${ey}H${kx}L${p.x} ${p.y}`);
         });
       }
+    };
+    // HTML pinned to points of the desk: any [data-at="x,y,z"] in the slot's parent, placed each frame.
+    const pinOverlays = (el: HTMLElement | null, box: { x: number; y: number; w: number; h: number }) => {
+      const host = el?.parentElement; if (!host) return;
+      const hb = host.getBoundingClientRect();
+      host.querySelectorAll<HTMLElement>('[data-at]').forEach(n => {
+        const a = n.dataset.at!.split(',').map(Number) as V3;
+        v.set(...a).project(cam);
+        const x0 = ((v.x + 1) / 2) * box.w;
+        // data-w: the element's width in metres on the desk, so it scales with the view.
+        if (n.dataset.w) { v.set(a[0] + +n.dataset.w, a[1], a[2]).project(cam); n.style.width = (((v.x + 1) / 2) * box.w - x0).toFixed(1) + 'px'; v.set(...a).project(cam); }
+        n.style.left = (box.x - hb.left + x0).toFixed(1) + 'px';
+        n.style.top = (box.y - hb.top + ((1 - v.y) / 2) * box.h).toFixed(1) + 'px';
+      });
     };
     // Points hidden behind a device get a faint dot; checked once the camera rests.
     let occAt = '';
@@ -491,7 +550,10 @@ export function Stage3D(props: Props) {
       if (vw !== lastView) { from = curView; to = s.view; t0 = now; lastView = vw; }
       const k = Math.min(1, (now - t0) / FLY_MS);
       const moving = k < 1;
-      curView = mixView(from!, to!, glide(k));
+      // A view with `fit` gets the distance that fits that width and depth in the slot.
+      const vf = Math.tan(rad(cam.fov / 2)), hf = vf * cam.aspect;
+      const fitted = (x: View): View => (x.fit ? { ...x, dist: Math.max(x.fit[0] / 2 / hf, x.fit[1] / 2 / vf) } : x);
+      curView = mixView(fitted(from!), fitted(to!), glide(k));
       const view = curView;
       cam.position.copy(camPos(view)); cam.lookAt(...view.target);
       lights.rotation.y = rad(view.az - 20);
@@ -503,10 +565,19 @@ export function Stage3D(props: Props) {
       mouseHere += (mGoal - mouseHere) * 0.09;
       kbHere += (kGoal - kbHere) * 0.09;
       const mh = ease(Math.max(0, Math.min(1, mouseHere))), kh = ease(Math.max(0, Math.min(1, kbHere)));
-      const litGoal = s.lit ? 1 : 0, lighting = Math.abs(litGoal - lit) > 0.002;
+      const litGoal = s.lit === false ? 0 : 1, lighting = Math.abs(litGoal - lit) > 0.002;
       lit += (litGoal - lit) * 0.08;
       kbSpot.intensity = SPOT.kb * kh * lit; mouseSpot.intensity = SPOT.mouse * mh * lit;
       if (masks) { paintMouse(p.mouseColor); mouseMaterials(p.mouseColor, masks).LED.emissiveIntensity = 2.2 * mh * mGoal; }
+      printPad(s.padText ?? []);
+      print.visible = !!s.padText?.length;
+      // Gesture help: hold, then move up, right, down, left.
+      let nudging = false;
+      if (s.nudge) {
+        const ph = (now / 900) % 4, d = Math.floor(ph), f = Math.sin((ph - d) * Math.PI) * 0.012;
+        const dir = [[0, -1], [1, 0], [0, 1], [-1, 0]][d];
+        mouseRig.position.set(MOUSE_AT[0] + dir[0] * f, MOUSE_AT[1], MOUSE_AT[2] + dir[1] * f); nudging = true;
+      } else if (mouseRig.position.x !== MOUSE_AT[0] || mouseRig.position.z !== MOUSE_AT[2]) { mouseRig.position.set(...MOUSE_AT); nudging = true; }
       // Pressed keys sink.
       let pressing = false;
       keys.forEach((kp, id) => {
@@ -514,7 +585,8 @@ export function Stage3D(props: Props) {
         if (Math.abs(goal - kp.down) > 0.01) { kp.down += (goal - kp.down) * 0.45; kp.node.position.y = kp.y - kp.down * 0.0018; pressing = true; }
       });
       if (dirty || settling || pressing) paintKeys();
-      if (!(dirty || moving || drag || settling || pressing || lighting || shown < 0.99 || rect.w !== r?.width)) return;
+      pinOverlays(el, rect);
+      if (!(dirty || moving || drag || settling || pressing || lighting || nudging || shown < 0.99 || rect.w !== r?.width)) return;
       dirty = false; lastDraw = now;
       renderer.render(world, cam);
       layoutSpots(s.spots ?? [], rect.w, rect.h);

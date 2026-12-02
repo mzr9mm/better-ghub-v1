@@ -30,6 +30,8 @@ export interface Config {
   sleep: { dim_secs: number; dim_level: number; off_secs: number; off_anim: string };
   presets: { name: string; keys: Record<string, Rgb>; lighting?: Lighting | null }[]; favorites: string[]; profiles: Profile[];
   mouse_color: 'auto' | 'midgrey' | 'graphite';
+  /** Integrations turned on in Settings ("eve"). */
+  integrations?: string[];
 }
 export interface Battery { percent: number; charging: boolean; detail: string }
 export interface Device { connected: boolean; name: string; link: string; battery: Battery | null; firmware?: string | null }

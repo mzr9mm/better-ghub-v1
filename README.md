@@ -10,27 +10,29 @@ Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Gam
 
 | Setup | Status |
 |---|---|
-| G915 full size, EU layout, cable or Lightspeed | Tested |
+| G915 full size, EU layout, cable, Lightspeed or Bluetooth | Tested |
 | G915 full size, US layout | Should work; the Enter area on screen is wrong |
 | G915 TKL, G815, G913, other keyboards | Not supported (only USB ids C33E and C541 are opened) |
-| MX Master 3, Unifying receiver | Tested |
+| MX Master 3, Unifying receiver or Bluetooth | Tested |
 | MX Master 3 or 3S, Bolt receiver | Receiver is opened and the features are looked up, **never tested** |
-| Any mouse over Bluetooth | Not supported |
 | Linux, macOS | Not supported |
 
-Adding the MX Master 3S is the current goal. See [CONTRIBUTING.md](CONTRIBUTING.md).
+## Add your keyboard or mouse
+
+Have a Logitech device that is not listed? You can add it, with an AI coding assistant doing most of the work (Claude Opus 5.5 in Claude Code is recommended). [CONTRIBUTING.md](CONTRIBUTING.md) has the steps, a ready prompt to give the assistant, and the checklist to test it on your device. Fork, add it on a branch, open a pull request; no Git experience needed beyond those three steps. Not ready to do it yourself? [Open an issue](../../issues/new?template=new-device.md) with the device name.
 
 ## Features
 
 **Keyboard**
 - Per-key colours, painted on a live picture of the keyboard, for each of M1, M2 and M3.
 - 20 animations, including ones that answer key presses (ripple, shockwave, lightning, fireworks and more). Press effects can also be laid over any colours.
-- A gallery of looks: ready-made ones, your own, favourites, and looks shared as text.
+- Presets: ready-made ones, your own, favourites, and looks shared as text; previews play on hover.
 - G1-G5 on three banks, and remapping of ordinary keys.
 - Macro recording in the app or on the keyboard itself (MR, G-key, type, MR).
 - Ignored keys per profile, such as the Windows key in games.
 - Idle dimming and switch-off, with an old-TV animation.
-- Onboard memory: read, back up, edit and restore the three stored profiles.
+- Onboard memory: read, back up, edit and restore the three stored profiles, preview what each plays, and send your G-key shortcuts and a lighting preset to it.
+- Game mode keys: pick up to 16 keys the keyboard's own game mode button turns off.
 
 **Mouse**
 - DPI, SmartShift, ratchet or free spin, wheel direction.

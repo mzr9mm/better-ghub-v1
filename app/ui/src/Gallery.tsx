@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardCopy, Eye, Pencil, Star, Trash2 } from 'lucide-react';
 import { invoke, type Boot, type Config, type Key, type Lighting, type Rgb } from './api';
-import { Segments } from './controls';
 
 /** id, name, how many colours it uses, its own colours. */
 export const EFFECTS: [string, string, 0 | 1 | 2, Rgb, Rgb][] = [
@@ -57,7 +56,8 @@ function join(d: (n: number) => void) {
   return () => { drawers.delete(d); if (!drawers.size) { clearInterval(clock); clock = 0; } };
 }
 
-function Thumb({ look, layout }: { look: Lighting; layout: Key[] }) {
+/** A look on a small board. Still until `play`: then it runs its animation. */
+function Thumb({ look, layout, play }: { look: Lighting; layout: Key[]; play: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => { const o = new IntersectionObserver(e => setSeen(e[0].isIntersecting), { rootMargin: '80px' }); o.observe(ref.current!); return () => o.disconnect(); }, []);
@@ -76,15 +76,19 @@ function Thumb({ look, layout }: { look: Lighting; layout: Key[] }) {
     };
     if (look.mode === 'keys' && !look.overlay) { draw(i => look.keys[layout[i].id] ?? [0, 0, 0]); return; }
     let leave: (() => void) | undefined, gone = false;
-    loop(look).then(f => { if (!gone) leave = join(n => draw(i => f.slice((n * layout.length + i) * 3, (n * layout.length + i) * 3 + 3))); }).catch(() => {});
+    loop(look).then(f => {
+      if (gone) return;
+      const at = (n: number) => (i: number) => f.slice((n * layout.length + i) * 3, (n * layout.length + i) * 3 + 3);
+      if (play) leave = join(n => draw(at(n))); else draw(at(12));
+    }).catch(() => {});
     return () => { gone = true; leave?.(); };
-  }, [seen, look, layout]);
+  }, [seen, look, layout, play]);
   return <canvas ref={ref} width={319} height={104} aria-hidden />;
 }
 
 // ---- gallery -------------------------------------------------------------------------------
 
-const same = (a: Lighting, b: Lighting) => a.mode === b.mode && (a.overlay ?? null) === (b.overlay ?? null) && (a.mode === 'keys' ? JSON.stringify(Object.entries(a.keys).sort()) === JSON.stringify(Object.entries(b.keys).sort()) : a.effect === b.effect && `${a.a}${a.b}` === `${b.a}${b.b}` && a.speed === b.speed);
+export const same = (a: Lighting, b: Lighting) => a.mode === b.mode && (a.overlay ?? null) === (b.overlay ?? null) && (a.mode === 'keys' ? JSON.stringify(Object.entries(a.keys).sort()) === JSON.stringify(Object.entries(b.keys).sort()) : a.effect === b.effect && `${a.a}${a.b}` === `${b.a}${b.b}` && a.speed === b.speed);
 const colour = (c: unknown): c is Rgb => Array.isArray(c) && c.length === 3 && c.every(v => Number.isInteger(v) && v >= 0 && v <= 255);
 
 /** A preset someone shared, checked before it gets near the settings. */
@@ -100,14 +104,13 @@ function readShared(text: string, layout: Key[]): { name: string; lighting: Ligh
 
 export const applyLook = (x: Lighting, v: Lighting) => { const { mode, keys, game: _, ...rest } = v; Object.assign(x, rest, { mode }); if (mode === 'keys') x.keys = { ...keys }; };
 
-type Filter = 'all' | Kind | 'fav';
+const ROWS: [Kind | 'fav', string][] = [['mine', 'Mine'], ['fav', 'Starred'], ['reactive', 'Reacts to typing'], ['animated', 'Animated'], ['static', 'Colours']];
 export function Gallery({ boot, cfg, current, onApply, edit, fail }: { boot: Boot; cfg: Config; current: Lighting; onApply: (l: Lighting) => void; edit: (f: (c: Config) => void) => void; fail: (e: unknown) => void }) {
-  const [filter, setFilter] = useState<Filter>('all');
+  const [hot, setHot] = useState('');
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState<number | null>(null);
   const [shared, setShared] = useState<string | null>(null);
   const all = useMemo(() => items(boot, cfg), [boot, cfg.presets]);
-  const shown = all.filter(i => filter === 'all' || (filter === 'fav' ? cfg.favorites.includes(i.id) : i.kind === filter));
   const free = (n: string, skip?: number) => { let x = n, k = 2; while (cfg.presets.some((p, i) => i !== skip && p.name === x)) x = `${n} ${k++}`; return x; };
   const save = (n: string, l: Lighting) => edit(c => { c.presets.unshift({ name: free(n), keys: l.keys, lighting: { ...l, game: null } }); });
   const trying = useRef(false);
@@ -119,42 +122,51 @@ export function Gallery({ boot, cfg, current, onApply, edit, fail }: { boot: Boo
   return (
     <section className="gallery">
       <div className="galhead">
-        <Segments<Filter> label="Show" value={filter} onChange={setFilter} options={[['all', 'All'], ['reactive', 'Reactive'], ['animated', 'Animated'], ['static', 'Colours'], ['mine', 'Mine'], ['fav', 'Starred']]} />
-        <form className="inline" onSubmit={e => { e.preventDefault(); if (name.trim()) { save(name.trim(), current); setName(''); setFilter('mine'); } }}>
+        <h2>Presets</h2>
+        <form className="inline" onSubmit={e => { e.preventDefault(); if (name.trim()) { save(name.trim(), current); setName(''); } }}>
           <input aria-label="Preset name" placeholder="Name this look" maxLength={40} value={name} onChange={e => setName(e.target.value)} /><button className="btn" disabled={!name.trim() || !['keys', 'effect'].includes(current.mode)}>Save</button>
           <button type="button" className="btn" aria-expanded={shared !== null} onClick={() => setShared(shared === null ? '' : null)}>Import</button>
         </form>
       </div>
       {shared !== null && (
-        <form className="inline" onSubmit={e => { e.preventDefault(); const p = readShared(shared, boot.layout); if (p) { save(p.name, p.lighting); setShared(null); setFilter('mine'); } else fail('That is not a preset code.'); }}>
+        <form className="inline" onSubmit={e => { e.preventDefault(); const p = readShared(shared, boot.layout); if (p) { save(p.name, p.lighting); setShared(null); } else fail('That is not a preset code.'); }}>
           <input aria-label="Preset code" placeholder="Paste a preset code" value={shared} onChange={e => setShared(e.target.value)} /><button className="btn primary" disabled={!shared.trim()}>Add</button>
         </form>
       )}
-      <div className="grid">
-        {shown.map(it => {
-          const on = same(it.look, current), fav = cfg.favorites.includes(it.id);
-          return (
-            <div key={it.id} className={'look' + (on ? ' on' : '')}>
-              <button className="pick" aria-pressed={on} aria-label={it.name} onClick={() => onApply(it.look)}><Thumb look={it.look} layout={boot.layout} /></button>
-              <div className="cap-row">
-                {renaming === it.mine && it.mine !== undefined
-                  ? <input autoFocus aria-label="New name" defaultValue={it.name} maxLength={40} onBlur={e => rename(it.mine!, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null); }} />
-                  : <span><b>{it.name}</b>{it.look.overlay && <small>{effectName(it.look.overlay)} on press</small>}</span>}
-                <span className="tools">
-                  <button className="icon" title="Hold to try on the keyboard" aria-label={`Hold to try ${it.name}`} onPointerDown={e => { if (e.button === 0) start(it.look); }} onKeyDown={e => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) start(it.look); }} onKeyUp={stop} onBlur={stop}><Eye size={14} /></button>
-                  {it.mine !== undefined && <>
-                    <button className="icon" title="Rename" aria-label={`Rename ${it.name}`} onClick={() => setRenaming(it.mine!)}><Pencil size={13} /></button>
-                    <button className="icon" title="Copy code to share" aria-label={`Copy code for ${it.name}`} onClick={() => navigator.clipboard.writeText(JSON.stringify({ name: it.name, lighting: it.look })).catch(fail)}><ClipboardCopy size={13} /></button>
-                    <button className="icon" title="Delete" aria-label={`Delete ${it.name}`} onClick={() => edit(c => { c.presets.splice(it.mine!, 1); c.favorites = c.favorites.filter(f => f !== it.id); })}><Trash2 size={13} /></button>
-                  </>}
-                  <button className={'icon star' + (fav ? ' on' : '')} aria-pressed={fav} title={fav ? 'Remove star' : 'Star'} aria-label={`Star ${it.name}`} onClick={() => edit(c => { c.favorites = fav ? c.favorites.filter(f => f !== it.id) : [...c.favorites, it.id]; })}><Star size={14} fill={fav ? 'currentColor' : 'none'} /></button>
-                </span>
-              </div>
+      {ROWS.map(([kind, title]) => {
+        const list = all.filter(i => (kind === 'fav' ? cfg.favorites.includes(i.id) : i.kind === kind));
+        if (!list.length && kind !== 'mine') return null;
+        return (
+          <div key={kind} className="prow">
+            <h3>{title}<small>{list.length}</small></h3>
+            <div className="strip">
+              {list.map(it => {
+                const on = same(it.look, current), fav = cfg.favorites.includes(it.id);
+                return (
+                  <div key={it.id} className={'look' + (on ? ' on' : '')} onPointerEnter={() => setHot(kind + it.id)} onPointerLeave={() => setHot(h => (h === kind + it.id ? '' : h))} onFocus={() => setHot(kind + it.id)}>
+                    <button className="pick" aria-pressed={on} aria-label={it.name} onClick={() => onApply(it.look)}><Thumb look={it.look} layout={boot.layout} play={hot === kind + it.id} /></button>
+                    <div className="cap-row">
+                      {renaming === it.mine && it.mine !== undefined
+                        ? <input autoFocus aria-label="New name" defaultValue={it.name} maxLength={40} onBlur={e => rename(it.mine!, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null); }} />
+                        : <span><b>{it.name}</b>{it.look.overlay && <small>{effectName(it.look.overlay)} on press</small>}</span>}
+                      <span className="tools">
+                        <button className="icon" title="Hold to try on the keyboard" aria-label={`Hold to try ${it.name}`} onPointerDown={e => { if (e.button === 0) start(it.look); }} onKeyDown={e => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) start(it.look); }} onKeyUp={stop} onBlur={stop}><Eye size={14} /></button>
+                        {it.mine !== undefined && <>
+                          <button className="icon" title="Rename" aria-label={`Rename ${it.name}`} onClick={() => setRenaming(it.mine!)}><Pencil size={13} /></button>
+                          <button className="icon" title="Copy code to share" aria-label={`Copy code for ${it.name}`} onClick={() => navigator.clipboard.writeText(JSON.stringify({ name: it.name, lighting: it.look })).catch(fail)}><ClipboardCopy size={13} /></button>
+                          <button className="icon" title="Delete" aria-label={`Delete ${it.name}`} onClick={() => edit(c => { c.presets.splice(it.mine!, 1); c.favorites = c.favorites.filter(f => f !== it.id); })}><Trash2 size={13} /></button>
+                        </>}
+                        <button className={'icon star' + (fav ? ' on' : '')} aria-pressed={fav} title={fav ? 'Remove star' : 'Star'} aria-label={`Star ${it.name}`} onClick={() => edit(c => { c.favorites = fav ? c.favorites.filter(f => f !== it.id) : [...c.favorites, it.id]; })}><Star size={14} fill={fav ? 'currentColor' : 'none'} /></button>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+              {!list.length && <p className="hint">Make a preset on the Lighting page, or save the look you have on now.</p>}
             </div>
-          );
-        })}
-        {!shown.length && <p className="hint">{filter === 'fav' ? 'Star a look to keep it here.' : 'Set up the lights, give the look a name and save it.'}</p>}
-      </div>
+          </div>
+        );
+      })}
     </section>
   );
 }

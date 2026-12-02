@@ -173,7 +173,7 @@ const TABS: [ATab, string][] = [['commands', 'Commands'], ['keys', 'Keys'], ['ac
 const shortcut = (a: Action) => (a.type === 'keys' ? a.keys.map(keyName).join(' + ') : '');
 
 /** Assignments, like G HUB: five lists to pick from, then the details of the pick below. */
-export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: { value: Action; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; kind: 'gkey' | 'key' | 'button' | 'gesture' | 'wheel'; nested?: boolean }) {
+export function ActionEditor({ value, onChange, boot, profiles, kind, nested, dir, onDir }: { value: Action; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; kind: 'gkey' | 'key' | 'button' | 'gesture' | 'wheel'; nested?: boolean; /** Gesture direction, when the page shows it elsewhere. */ dir?: GDir; onDir?: (d: GDir) => void }) {
   const a = value;
   const [tab, setTab] = useState<ATab>(() => tabOf(a));
   const [q, setQ] = useState('');
@@ -217,7 +217,7 @@ export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: 
           <option value="custom">Custom gestures</option>
         </select>
       )}
-      {a.type === 'gesture' ? <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} /> : <>
+      {a.type === 'gesture' ? <GestureEditor a={a} onChange={onChange} boot={boot} profiles={profiles} dir={dir} onDir={onDir} /> : <>
         <div className="assign-now">
           <span><small>Assigned</small><b>{a.type === 'default' ? (kind === 'gkey' ? 'Nothing' : 'Default') : describe(a, profiles)}</b></span>
           {a.type !== 'default' && <button className="btn" onClick={() => onChange({ type: 'default' })}>{kind === 'gkey' ? 'Clear' : 'Default'}</button>}
@@ -252,8 +252,10 @@ export function ActionEditor({ value, onChange, boot, profiles, kind, nested }: 
 }
 
 const DIRS: ['up' | 'down' | 'left' | 'right' | 'tap', string, LucideIcon][] = [['up', 'Up', ArrowUp], ['down', 'Down', ArrowDown], ['left', 'Left', ArrowLeft], ['right', 'Right', ArrowRight], ['tap', 'Click', CircleDot]];
-function GestureEditor({ a, onChange, boot, profiles }: { a: Extract<Action, { type: 'gesture' }>; onChange: (a: Action) => void; boot: Boot; profiles: Profile[] }) {
-  const [dir, set] = useState<(typeof DIRS)[number][0]>('up');
+type GDir = (typeof DIRS)[number][0];
+function GestureEditor({ a, onChange, boot, profiles, dir: outer, onDir }: { a: Extract<Action, { type: 'gesture' }>; onChange: (a: Action) => void; boot: Boot; profiles: Profile[]; dir?: GDir; onDir?: (d: GDir) => void }) {
+  const [own, setOwn] = useState<GDir>('up');
+  const dir = outer ?? own, set = onDir ?? setOwn;
   return (
     <>
       <div className="dirs" role="radiogroup" aria-label="Direction">
