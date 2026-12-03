@@ -18,9 +18,9 @@ interface Ctx { boot: Boot; cfg: Config; st: AppState; profile: Profile; bank: B
 const THUMB: [string, string][] = [['scroll', 'Scroll sideways (smooth)'], ['scrollNotched', 'Scroll sideways (whole notches)'], ['shiftScroll', 'Shift + wheel'], ['zoom', 'Zoom'], ['volume', 'Volume'], ['tabs', 'Switch tabs'], ['custom', 'Custom actions'], ['native', 'Hardware default']];
 const thumbName = (t: string) => THUMB.find(x => x[0] === t)?.[1] ?? t;
 
-/** A bank's lighting in a few words: "Custom colours", "Ripple + EVE events", "Off". */
+/** A bank's lighting in a few words: "Custom colours", "Off". */
 function lookOf(l: Lighting) {
-  const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : l.game === 'eve' ? ' + EVE events' : '';
+  const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : '';
   return l.mode === 'keys' ? 'Custom colours' + layer : l.mode === 'effect' ? EFFECTS.find(e => e[0] === l.effect)?.[1] + layer : l.mode === 'onboard' ? 'Keyboard memory' : 'Off';
 }
 
@@ -134,11 +134,6 @@ function LinkLine({ d }: { d: Device }) {
 
 /** Charging, as one line: "Charging, 45%" or "Charging" when the level is not known yet. */
 const chargeText = (b: { percent: number; charging: boolean }) => b.percent === 0 ? 'Charging' : `Charging, ${b.percent}%`;
-/** Integrations that can be switched on in Settings. Each lives in the bank's lighting. */
-export const INTEGRATIONS: { id: string; name: string; hint: string; on: (l: Lighting) => boolean; set: (l: Lighting, on: boolean) => void }[] = [
-  { id: 'eve', name: 'EVE Online events', hint: "Damage, repairs, tackle, jumps and bounties from EVE's own log files light the keyboard.", on: l => l.game === 'eve', set: (l, on) => { l.game = on ? 'eve' : null; } },
-];
-
 // Home: one card per connected device, its picture swapped to the model that is connected.
 function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
   const [kbPick, setKbPick] = usePicture<KbModel>('kb');
@@ -193,7 +188,7 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
   return (
     <div className="scroll"><div className="page home">
       <div className="homebar">
-        <span><b>{profile.name}</b>{st.hands_off ? ' · devices run on their own memory' : cfg.auto_switch && st.exe ? ` · ${st.exe} in front` : ''}</span>
+        <span><b>{profile.name}</b>{st.game_mode ? ' · game mode on' : ''}{st.hands_off ? ' · devices run on their own memory' : cfg.auto_switch && st.exe ? ` · ${st.exe} in front` : ''}</span>
         {st.hands_off
           ? <button className="btn primary" onClick={() => invoke('set_hands_off', { on: false })}><Power size={14} /> Take control</button>
           : <Confirm ask="Hand both devices back to their own memory?" onYes={() => invoke('set_hands_off', { on: true })}><Unplug size={14} /> Release devices</Confirm>}
@@ -248,35 +243,47 @@ function DeviceStrip({ d, rows, children }: { d: Device; rows: [string, string][
 /** Keys the G915 can turn off itself (HID usages it accepts in 4522). */
 const gameable = (k: Key) => (k.led >= 0x01 && k.led <= 0x62) || (k.led >= 0x68 && k.led <= 0x6f);
 const GAME_DEFAULT = ['lwin', 'rwin', 'menu'];
+/** Game mode: keys and G-keys that do nothing while it is on. */
 function GameTab({ boot, st, profile, editProfile }: Ctx) {
   const keys = profile.game_keys ?? GAME_DEFAULT;
-  const toggle = (id: string) => editProfile(p => {
+  const gk = profile.game_gkeys ?? [];
+  const gnum = (k: Key) => k.group === 'g' ? +k.id.slice(1) : 0;
+  const toggle = (k: Key) => editProfile(p => {
+    const n = gnum(k);
+    if (n) { const cur = p.game_gkeys ?? []; p.game_gkeys = cur.includes(n) ? cur.filter(x => x !== n) : [...cur, n].sort(); return; }
     const cur = p.game_keys ?? GAME_DEFAULT;
-    p.game_keys = cur.includes(id) ? cur.filter(x => x !== id) : cur.length >= 16 ? cur : [...cur, id];
+    p.game_keys = cur.includes(k.id) ? cur.filter(x => x !== k.id) : cur.length >= 16 ? cur : [...cur, k.id];
   });
-  const colors = useMemo(() => Object.fromEntries(boot.layout.map(k => [k.id, (keys.includes(k.id) ? [255, 30, 16] : gameable(k) ? [120, 120, 126] : [0, 0, 0]) as Rgb])), [boot.layout, keys]);
+  const pickable = (k: Key) => gameable(k) || gnum(k) > 0;
+  const colors = useMemo(() => Object.fromEntries(boot.layout.map(k => [k.id, (keys.includes(k.id) || gk.includes(gnum(k)) ? [255, 30, 16] : pickable(k) ? [120, 120, 126] : [0, 0, 0]) as Rgb])), [boot.layout, keys, gk]);
+  const on = st.game_mode;
   return (
     <>
       <header className="gm-hero" aria-label="Game mode">
         <h2><span>Game</span><span>mode</span></h2>
         <div className="gm-play">
-          <button className="btn" onClick={() => invoke('game_anim', { on: true }).catch(() => {})} title="Rev, launch and explode: plays on the keyboard"><Play size={14} /> Start animation</button>
-          <button className="btn" onClick={() => invoke('game_anim', { on: false }).catch(() => {})} title="Chequered flag, smoke, lights back: plays on the keyboard"><Play size={14} /> Stop animation</button>
+          <button className={'btn gm-go' + (on ? ' on' : ' primary')} aria-pressed={on} onClick={() => invoke('set_game_mode', { on: !on }).catch(() => {})}><Joystick size={16} /> {on ? 'Stop game mode' : 'Start game mode'}</button>
+          {on && <span className="gm-live"><i /> On</span>}
         </div>
         <div className="gm-meter" aria-label={`${keys.length} of 16 keys`}>{Array.from({ length: 16 }, (_, i) => <i key={i} className={i < keys.length ? 'on' : ''} />)}<b>{keys.length}<small>/16</small></b></div>
       </header>
-      {<Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} colors={colors} filter={gameable} onKey={(k, d) => { if (!d) toggle(k.id); }} />}
+      <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} colors={colors} filter={pickable} onKey={(k, d) => { if (!d) toggle(k); }} />
       <div className="cols under">
-        <Card title="Locked in game mode" icon={Joystick}>
-          <div className="gamelist">{keys.length ? keys.map(k => <button key={k} className="btn on" title="Keep this key working" onClick={() => toggle(k)}>{keyName(k)} <X size={13} /></button>) : <span className="hint">No keys chosen yet.</span>}</div>
-          <div className="inline gap"><span className="hint">In the {profile.name} profile.</span><button className="btn" onClick={() => editProfile(p => { p.game_keys = [...GAME_DEFAULT]; })}>Restore default</button></div>
+        <Card title="Off in game mode" icon={Joystick}>
+          <div className="gamelist">
+            {gk.map(n => <button key={'g' + n} className="btn on" title="Keep this G-key working" onClick={() => editProfile(p => { p.game_gkeys = (p.game_gkeys ?? []).filter(x => x !== n); })}>G{n} <X size={13} /></button>)}
+            {keys.map(k => <button key={k} className="btn on" title="Keep this key working" onClick={() => editProfile(p => { p.game_keys = (p.game_keys ?? GAME_DEFAULT).filter(x => x !== k); })}>{keyName(k)} <X size={13} /></button>)}
+            {!keys.length && !gk.length && <span className="hint">No keys chosen yet.</span>}
+          </div>
+          <div className="inline gap"><span className="hint">In the {profile.name} profile.</span><button className="btn" onClick={() => editProfile(p => { p.game_keys = [...GAME_DEFAULT]; p.game_gkeys = []; })}>Restore default</button></div>
         </Card>
         <Card title="How it works" icon={Gamepad2}>
-          <p className="hint">Click keys on the board. The joystick button on the keyboard, next to Bluetooth, locks the red keys; press it again to free them. The keyboard does it itself, so it works in every game.</p>
+          <p className="hint">Click keys and G-keys on the board. Start game mode here, or put <b>Game mode on / off</b> on a key or a G-key; it plays the start and stop animations, and while it is on the red keys and red G-keys do nothing.</p>
+          <p className="hint gap">The joystick button on the keyboard still turns off the red keys by itself, but it does not tell the app, so it cannot turn off G-keys.</p>
           <dl className="facts bare gap">
-            <div><dt>Red</dt><dd>Locked in game mode</dd></div>
-            <div><dt>Grey</dt><dd>Click to lock</dd></div>
-            <div><dt>Dark</dt><dd>The keyboard cannot lock these</dd></div>
+            <div><dt>Red</dt><dd>Off in game mode</dd></div>
+            <div><dt>Grey</dt><dd>Click to turn off</dd></div>
+            <div><dt>Dark</dt><dd>Cannot be turned off</dd></div>
           </dl>
         </Card>
       </div>
@@ -316,7 +323,7 @@ function LightTab({ boot, cfg, st, bank, edit, editBank, toPresets }: Ctx & { to
   };
   const save = () => {
     const n = name.trim(); if (!n) return;
-    edit(c => { const p = { name: n, keys: l.keys, lighting: { ...l, game: null } }; const i = c.presets.findIndex(x => x.name === n); if (i >= 0) c.presets[i] = p; else c.presets.unshift(p); });
+    edit(c => { const p = { name: n, keys: l.keys, lighting: { ...l } }; const i = c.presets.findIndex(x => x.name === n); if (i >= 0) c.presets[i] = p; else c.presets.unshift(p); });
     setEditing(false);
   };
   const paint = editing && l.mode === 'keys';
@@ -654,7 +661,6 @@ function ProfilesPage({ cfg, st, edit, fail, go }: Ctx) {
         <div className="list">{cfg.profiles.map((q, n) => <button key={q.id} className={q.id === p.id ? 'on' : ''} aria-pressed={q.id === p.id} onClick={() => setId(q.id)}><b>{q.name || 'Unnamed'}</b><span>{n === 0 ? 'Everywhere else' : q.apps.join(', ') || 'No apps yet'}{q.id === st.profile ? ' · in use' : ''}{cfg.lock === q.id ? ' · locked' : ''}</span></button>)}</div>
         <div className="inline gap">
           <button className="btn primary" onClick={() => add(cfg.profiles[0], 'New profile')}><Plus size={14} /> New profile</button>
-          {!cfg.profiles.some(q => q.id === 'eve') && <button className="btn" onClick={() => invoke('add_eve_profile').catch(fail)}><Plus size={14} /> EVE Online profile</button>}
         </div>
         <p className="hint">A new profile starts with the settings of {cfg.profiles[0].name}.</p>
         <Toggle label="Follow the app in front" hint="Switches to a profile when one of its apps is focused" value={cfg.auto_switch} onChange={v => edit(c => { c.auto_switch = v; })} />
@@ -713,11 +719,7 @@ function SettingsPage({ boot, cfg, st, edit, fail }: Ctx) {
         <div className="inline gap"><button className="btn" onClick={() => invoke('open_folder').catch(fail)}><FolderOpen size={14} /> Settings folder</button><button className="btn" onClick={() => invoke('reconnect')}><RefreshCw size={14} /> Reconnect devices</button><button className="btn" onClick={() => invoke('quit')}><Power size={14} /> Quit</button></div>
         <p className="hint gap">Closing the window keeps everything running in the tray. Quitting hands the devices back to their own memory.</p>
       </Card></div>
-      <div className="stack"><Card title="Integrations" icon={Zap}>
-        {INTEGRATIONS.map(i => <Toggle key={i.id} label={i.name} hint={i.hint} value={(cfg.integrations ?? ['eve']).includes(i.id)} onChange={v => edit(c => { const l = c.integrations ?? ['eve']; c.integrations = v ? [...l.filter(x => x !== i.id), i.id] : l.filter(x => x !== i.id); })} />)}
-        <button className="btn" onClick={() => invoke('eve_demo').catch(fail)}><Play size={14} /> Show the EVE events on the keyboard</button>
-      </Card>
-      <Card title="Activity" icon={Radio}><pre className="log" tabIndex={0}>{logs.join('\n') || 'Nothing yet.'}</pre></Card></div>
+      <div className="stack"><Card title="Activity" icon={Radio}><pre className="log" tabIndex={0}>{logs.join('\n') || 'Nothing yet.'}</pre></Card></div>
     </div></div>
   );
 }

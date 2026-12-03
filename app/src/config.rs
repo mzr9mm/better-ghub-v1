@@ -41,6 +41,8 @@ pub enum Action {
     DpiShift { dpi: u16 },
     WheelMode,
     LightsToggle,
+    /// Turns game mode on or off.
+    GameMode,
     /// Mutes or unmutes the default microphone in Windows.
     MicMute,
     Gesture { tap: Box<Action>, up: Box<Action>, down: Box<Action>, left: Box<Action>, right: Box<Action> },
@@ -67,12 +69,10 @@ pub struct Lighting {
     pub b: Rgb,
     /// Key-press effect laid over the picture.
     pub overlay: Option<Effect>,
-    /// Game whose events are shown on top: "eve".
-    pub game: Option<String>,
 }
 impl Default for Lighting {
     fn default() -> Self {
-        Self { mode: LightMode::Keys, keys: lighting::preset("signature"), effect: Effect::Aurora, speed: 45, a: [0, 200, 255], b: [255, 60, 40], overlay: None, game: None }
+        Self { mode: LightMode::Keys, keys: lighting::preset("signature"), effect: Effect::Aurora, speed: 45, a: [0, 200, 255], b: [255, 60, 40], overlay: None }
     }
 }
 
@@ -157,6 +157,9 @@ pub struct Profile {
     /// Game mode: keys the G915 itself turns off while its game mode button is lit (4522).
     #[serde(default = "game_keys")]
     pub game_keys: Vec<String>,
+    /// G-keys (1-5) that do nothing while game mode is on.
+    #[serde(default)]
+    pub game_gkeys: Vec<u8>,
 }
 fn game_keys() -> Vec<String> { vec!["lwin".into(), "rwin".into(), "menu".into()] }
 
@@ -200,8 +203,6 @@ pub struct Config {
     pub profiles: Vec<Profile>,
     /// Finish of the mouse picture: "auto" (read from the mouse), "midgrey" or "graphite".
     pub mouse_color: String,
-    /// Integrations turned on in Settings; each shows a switch on Home ("eve" = EVE Online events).
-    pub integrations: Vec<String>,
     /// A profile locked by the owner: it stays whatever app is in front, and after a restart.
     pub lock: Option<String>,
 }
@@ -213,17 +214,28 @@ impl Default for Config {
         p.banks[0].gkeys = [keys(&["lctrl", "lshift", "esc"]), Action::Default, keys(&["f3"]), keys(&["f4"]), keys(&["f5"])];
         p.banks[1].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Aurora, ..Default::default() };
         p.banks[2].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Ripple, a: [255, 255, 255], b: [0, 110, 255], ..Default::default() };
-        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p], mouse_color: "auto".into(), integrations: vec!["eve".into()], lock: None }
+        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p], mouse_color: "auto".into(), lock: None }
     }
 }
 
 impl Profile {
-    pub fn is_eve(&self) -> bool { self.id == "eve" || self.apps.iter().any(|a| a.eq_ignore_ascii_case("exefile.exe")) }
     /// What each key should do on a bank. Ignoring a key wins over remapping it.
-    pub fn key_actions(&self, bank: usize) -> BTreeMap<String, Action> {
+    pub fn key_actions(&self, bank: usize, game_mode: bool) -> BTreeMap<String, Action> {
         let mut m = self.banks[bank].remaps.clone();
         m.extend(self.disabled_keys.iter().map(|k| (k.clone(), Action::Disabled)));
+        // Game mode also blocks its keys in software; a key that switches game mode stays usable.
+        if game_mode {
+            for k in &self.game_keys { if m.get(k) != Some(&Action::GameMode) { m.insert(k.clone(), Action::Disabled); } }
+        }
         m
+    }
+    /// Every key game mode turns off, G-keys included, by layout id.
+    pub fn game_blocked(&self) -> Vec<String> {
+        self.game_keys.iter().cloned().chain(self.game_gkeys.iter().map(|g| format!("g{g}"))).collect()
+    }
+    /// Whether game mode silences this G-key (0-4). One set to switch game mode never is.
+    pub fn gkey_off(&self, bank: usize, g: usize, game_mode: bool) -> bool {
+        game_mode && self.game_gkeys.contains(&(g as u8 + 1)) && self.banks[bank].gkeys[g] != Action::GameMode
     }
 }
 
@@ -233,23 +245,6 @@ impl Config {
     }
     pub fn for_exe(&self, exe: &str) -> Option<&Profile> {
         self.profiles.iter().skip(1).find(|p| p.apps.iter().any(|a| a.eq_ignore_ascii_case(exe)))
-    }
-    /// EVE Online: a copy of the first profile that sends no input at all, only light.
-    pub fn add_eve(&mut self) -> bool {
-        if self.profiles.iter().any(|p| p.id == "eve") { return false; }
-        let mut p = self.profiles[0].clone();
-        p.id = "eve".into();
-        p.name = "EVE Online".into();
-        p.apps = vec!["exefile.exe".into()];
-        p.disabled_keys.clear();
-        for b in p.mouse.buttons.values_mut() { *b = Action::Default; }
-        p.mouse.thumb = ThumbMode::Native;
-        for q in &mut self.profiles { q.apps.retain(|a| !a.eq_ignore_ascii_case("exefile.exe")); }
-        let look = |a, b, speed| Lighting { mode: LightMode::Effect, effect: Effect::Nebula, a, b, speed, game: Some("eve".into()), keys: lighting::preset("deepspace"), overlay: None };
-        let looks = [look([0, 150, 255], [90, 30, 200], 25), look([255, 50, 20], [110, 0, 60], 40), look([0, 220, 170], [200, 130, 20], 20)];
-        for (b, l) in p.banks.iter_mut().zip(looks) { *b = Bank { lighting: l, ..Default::default() }; }
-        self.profiles.push(p);
-        true
     }
     pub fn sanitize(mut self) -> Self {
         if self.profiles.is_empty() {
@@ -312,17 +307,22 @@ mod tests {
         let mut p = Config::default().profiles.remove(0);
         p.banks[0].remaps.insert("lwin".into(), Action::Keys { keys: vec!["a".into()] });
         p.disabled_keys = vec!["lwin".into()];
-        for b in 0..3 { assert_eq!(p.key_actions(b)["lwin"], Action::Disabled); }
+        for b in 0..3 { assert_eq!(p.key_actions(b, false)["lwin"], Action::Disabled); }
     }
     #[test]
-    fn eve_profile_sends_no_input() {
-        let mut c = Config::default();
-        assert!(c.add_eve());
-        assert!(!c.add_eve());
-        let p = c.for_exe("ExeFile.exe").unwrap();
-        assert!(p.banks.iter().all(|b| b.remaps.is_empty() && b.gkeys.iter().all(|g| *g == Action::Default) && b.lighting.game.as_deref() == Some("eve")));
-        assert!(p.mouse.buttons.values().all(|a| *a == Action::Default) && p.mouse.thumb == ThumbMode::Native && p.disabled_keys.is_empty());
-        assert_eq!(c.profiles[0].banks, Config::default().profiles[0].banks);
+    fn game_mode_blocks_its_keys_and_gkeys_but_never_its_own_switch() {
+        let mut p = Config::default().profiles.remove(0);
+        p.game_keys = vec!["lwin".into(), "pause".into()];
+        p.banks[0].remaps.insert("pause".into(), Action::GameMode);
+        assert!(!p.key_actions(0, false).contains_key("lwin"));
+        let on = p.key_actions(0, true);
+        assert_eq!(on["lwin"], Action::Disabled);
+        assert_eq!(on["pause"], Action::GameMode, "the key that ends game mode keeps working");
+        p.game_gkeys = vec![1, 2];
+        p.banks[0].gkeys[1] = Action::GameMode;
+        assert!(p.gkey_off(0, 0, true) && !p.gkey_off(0, 0, false));
+        assert!(!p.gkey_off(0, 1, true), "G2 switches game mode");
+        assert!(!p.gkey_off(0, 2, true), "G3 was not chosen");
     }
     #[test]
     fn missing_fields_fall_back() {

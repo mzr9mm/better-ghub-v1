@@ -44,6 +44,8 @@ fn choose_profile(e: E, id: String) { e.choose_profile(&id) }
 #[tauri::command]
 fn game_anim(e: E, on: bool) { e.game_anim(on) }
 #[tauri::command]
+fn set_game_mode(e: E, on: bool) { e.set_game_mode(on) }
+#[tauri::command]
 fn set_bank(e: E, bank: u8) { e.set_bank(bank) }
 #[tauri::command]
 fn preview_off(e: E) { e.preview_off() }
@@ -51,14 +53,6 @@ fn preview_off(e: E) { e.preview_off() }
 fn try_light(e: E, lighting: Option<config::Lighting>) { e.try_light(lighting) }
 #[tauri::command]
 async fn loop_frames(lighting: config::Lighting) -> Vec<u8> { lighting::loop_frames(&lighting) }
-#[tauri::command]
-fn eve_demo(e: E) { e.inner().eve_demo() }
-#[tauri::command]
-fn add_eve_profile(e: E) -> Result<(), String> {
-    let mut c = e.cfg.read().unwrap().clone();
-    if c.add_eve() { e.set_config(c)?; }
-    Ok(())
-}
 #[tauri::command]
 fn set_hands_off(e: E, on: bool) { e.set_hands_off(on) }
 #[tauri::command]
@@ -241,7 +235,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            boot, frame, get_config, set_config, choose_profile, game_anim, set_bank, preview_off, try_light, loop_frames, eve_demo, add_eve_profile, set_hands_off, reconnect, test_action, record_start, record_stop, logs, window_exes,
+            boot, frame, get_config, set_config, choose_profile, game_anim, set_game_mode, set_bank, preview_off, try_light, loop_frames, set_hands_off, reconnect, test_action, record_start, record_stop, logs, window_exes,
             set_autostart, stop_conflict, onboard_read, onboard_backup, onboard_write, onboard_restore, onboard_select, open_folder, quit
         ])
         .run(tauri::generate_context!())

@@ -6,7 +6,7 @@ import { itemName } from './assign';
 export type Rgb = [number, number, number];
 export type Step = { t: 'down' | 'up'; key: string } | { t: 'delay'; ms: number } | { t: 'text'; text: string };
 export type Action =
-  | { type: 'default' } | { type: 'disabled' } | { type: 'wheelMode' } | { type: 'lightsToggle' } | { type: 'micMute' }
+  | { type: 'default' } | { type: 'disabled' } | { type: 'wheelMode' } | { type: 'lightsToggle' } | { type: 'gameMode' } | { type: 'micMute' }
   | { type: 'keys'; keys: string[] }
   | { type: 'macro'; steps: Step[]; repeat: 'once' | 'hold' | 'toggle' }
   | { type: 'text'; text: string }
@@ -18,20 +18,18 @@ export type Action =
   | { type: 'dpiCycle'; steps: number[] }
   | { type: 'dpiShift'; dpi: number }
   | { type: 'gesture'; tap: Action; up: Action; down: Action; left: Action; right: Action };
-export interface Lighting { mode: 'keys' | 'effect' | 'onboard' | 'off'; keys: Record<string, Rgb>; effect: string; speed: number; a: Rgb; b: Rgb; overlay?: string | null; game?: string | null }
+export interface Lighting { mode: 'keys' | 'effect' | 'onboard' | 'off'; keys: Record<string, Rgb>; effect: string; speed: number; a: Rgb; b: Rgb; overlay?: string | null }
 export interface Bank { lighting: Lighting; gkeys: Action[]; remaps: Record<string, Action> }
 export interface MouseCfg {
   dpi: number; ratchet: boolean; smartshift: boolean; threshold: number; wheel_invert: boolean;
   thumb: string; thumb_speed: number; thumb_invert: boolean; thumb_left: Action; thumb_right: Action; buttons: Record<string, Action>;
 }
-export interface Profile { id: string; name: string; apps: string[]; banks: Bank[]; mouse: MouseCfg; disabled_keys: string[]; game_keys?: string[] }
+export interface Profile { id: string; name: string; apps: string[]; banks: Bank[]; mouse: MouseCfg; disabled_keys: string[]; game_keys?: string[]; game_gkeys?: number[] }
 export interface Config {
   theme: string; auto_switch: boolean; start_hidden: boolean; brightness: number;
   sleep: { dim_secs: number; dim_level: number; off_secs: number; off_anim: string };
   presets: { name: string; keys: Record<string, Rgb>; lighting?: Lighting | null }[]; favorites: string[]; profiles: Profile[];
   mouse_color: 'auto' | 'midgrey' | 'graphite' | 'palegrey';
-  /** Integrations turned on in Settings ("eve"). */
-  integrations?: string[];
   /** A profile locked by the owner: kept whatever app is in front, and after a restart. */
   lock?: string | null;
 }
@@ -39,7 +37,7 @@ export interface Battery { percent: number; charging: boolean; detail: string }
 export interface Device { connected: boolean; name: string; link: string; battery: Battery | null; firmware?: string | null; /** Recognised and shown, not set up by the app yet. */ view_only?: boolean }
 export interface AppState {
   keyboard: Device; mouse: Device; profile: string; bank: number; exe: string; phase: 'awake' | 'dim' | 'off'; dpi: number; ratchet: boolean;
-  lights_off: boolean; hands_off: boolean; recording: boolean; ghub: boolean; options: boolean; fps: number; notice: string; notice_id: number; pressed: string[];
+  lights_off: boolean; hands_off: boolean; recording: boolean; game_mode: boolean; ghub: boolean; options: boolean; fps: number; notice: string; notice_id: number; pressed: string[];
   /** Connected mouse's DPI: lowest, highest, step. */
   dpi_range: [number, number, number];
   /** Finish of the connected mouse, when known. */
@@ -116,6 +114,7 @@ export function describe(a: Action | undefined, profiles: Profile[] = []): strin
     case 'dpiShift': return `Hold for ${a.dpi} DPI`;
     case 'wheelMode': return 'Ratchet / free spin';
     case 'lightsToggle': return 'Lights on / off';
+    case 'gameMode': return 'Game mode on / off';
     case 'micMute': return 'Microphone mute';
     case 'gesture': return 'Gestures';
   }

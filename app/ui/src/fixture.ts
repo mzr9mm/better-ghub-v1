@@ -5,7 +5,7 @@ const subs: Record<string, ((p: unknown) => void)[]> = {};
 const emit = (e: string, p: unknown) => (subs[e] ?? []).forEach(f => f(p));
 const st: AppState = {
   keyboard: { connected: true, name: 'G915', link: 'Lightspeed', battery: { percent: 97, charging: false, detail: '4.16 V' } }, mouse: { connected: true, name: 'MX Master 3', link: 'Unifying', battery: { percent: 50, charging: false, detail: '' } },
-  profile: 'default', bank: 0, exe: 'chrome.exe', phase: 'awake', dpi: 1300, ratchet: true, lights_off: false, hands_off: false, recording: false, ghub: false, options: false, fps: 0, notice: '', notice_id: 0, pressed: [], dpi_range: [200, 4000, 50],
+  profile: 'default', bank: 0, exe: 'chrome.exe', phase: 'awake', dpi: 1300, ratchet: true, lights_off: false, hands_off: false, recording: false, game_mode: false, ghub: false, options: false, fps: 0, notice: '', notice_id: 0, pressed: [], dpi_range: [200, 4000, 50],
 };
 // Design checks: ?mouse=MX Master 3S&kb=Razer DeathStalker Chroma&link=Bluetooth&charge=mouse,kb
 // and window.__dev({ mouse: { battery: { percent: 50, charging: true, detail: '' } } }) to change state live.
@@ -24,6 +24,7 @@ export async function invoke(cmd: string, a: any = {}): Promise<unknown> {
     case 'loop_frames': return ((await import('./loops.json')).default as any)[a.lighting.overlay ?? a.lighting.effect];
     case 'boot': return { ...d, state: st };
     case 'get_config': return d.config;
+    case 'set_game_mode': st.game_mode = a.on; emit('state', { ...st }); return;
     case 'set_bank': st.bank = a.bank; emit('state', { ...st }); return;
     case 'choose_profile': st.profile = a.id; emit('state', { ...st }); return;
     case 'window_exes': return ['chrome.exe', 'resolve.exe', 'explorer.exe', 'discord.exe'];

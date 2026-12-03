@@ -29,8 +29,8 @@ Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Gam
 - Ignored keys per profile, such as the Windows key in games.
 - Idle dimming and switch-off, with an old-TV animation.
 - Onboard memory: read, back up, edit and restore the three stored profiles, preview what each plays, and send your G-key shortcuts and a lighting preset to it.
-- Game mode keys: pick up to 16 keys the keyboard's own game mode button turns off.
-- Game mode animations on the keyboard: starting revs the F row like a rev counter, launches a white-hot streak across the board and explodes out of WASD; stopping waves a chequered flag, clears the smoke and brings the lighting back. Played from the Game mode tab (the physical key is not hooked up yet).
+- Game mode: pick up to 16 keys and any of G1-G5 that do nothing while it is on, per profile. Start and stop it from the Game mode tab or from any key or G-key set to "Game mode on / off" (Pause, for example); that key always keeps working. While it is on, the whole keyboard is white at half strength and the turned-off keys are red. Starting revs the F row, launches a white-hot streak and explodes out of WASD; stopping waves a chequered flag.
+- The keyboard's own game mode button still turns off the chosen keys by itself, but it sends nothing to the PC, so it cannot turn off G-keys or change the lighting.
 
 **Mouse**
 - A picture of the mouse with each setting in a callout beside the part it belongs to: wheel click, mode, back, forward, gesture button and thumb wheel; on Point and scroll, the pointer speed, wheel and thumb wheel.
@@ -39,11 +39,9 @@ Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Gam
 - The gesture button has a tap action and four directions.
 - Battery, link, firmware, pointer range and the colour finish sit under the picture.
 
-**Actions** for keys, buttons and gestures, in one picker with a single search over three lists (Commands, Keys, Macros) whose groups fold open and closed: shortcuts, macros, typed text, mouse buttons, open an app, file or link, run a PowerShell command, switch profile or bank, DPI cycle, DPI while held, wheel mode, lights on/off, a native microphone mute, Teams, Zoom, Meet, Game Bar and Steam shortcuts, and F13-F19 for Discord or OBS.
+**Actions** for keys, buttons and gestures, in one picker with a single search over three lists (Commands, Keys, Macros) whose groups fold open and closed: shortcuts, macros, typed text, mouse buttons, open an app, file or link, run a PowerShell command, switch profile or bank, DPI cycle, DPI while held, wheel mode, lights on/off, game mode on/off, a native microphone mute, Teams, Zoom, Meet, Game Bar and Steam shortcuts, and F13-F19 for Discord or OBS.
 
 **Profiles** that follow the app in front, or a locked profile (the padlock beside the profile list) that stays whatever app is in front, also after a restart.
-
-**EVE Online lights**: damage, repairs, tackle, jumps and bounties shown on the keyboard. It only reads the game log files EVE writes; nothing is sent to the game, and the ready-made EVE profile has no macros. F1-F8 are marked as modules in the EVE profile only.
 
 **App**: tray, start with Windows, Bluetooth for both devices, charging shown as it happens, and an activity log.
 
@@ -147,7 +145,6 @@ The 3D desk of earlier versions (three.js, then Blender-rendered pictures of a d
 | `app/src/onboard.rs` | G915 profile memory: decode, encode, verified write |
 | `app/src/lighting.rs` | Effects, presets, sleep animations, packets |
 | `app/src/actions.rs`, `hooks.rs` | Output actions, keyboard hook |
-| `app/src/eve.rs` | EVE Online event lights, read from the game's own log files; sends nothing |
 | `app/src/engine.rs` | Threads and state; recognises Razer keyboards (view only) |
 | `app/src/main.rs` | Tauri shell |
 | `app/src/bin/cli.rs` | Hardware test tool (`info`, `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints raw traffic |
@@ -170,6 +167,7 @@ The 3D desk of earlier versions (three.js, then Blender-rendered pictures of a d
 - Physical layout: tall Enter, `\` beside it, full-width left Shift, no extra ISO key.
 - Onboard profiles: sectors 1-3, 255 bytes, CRC-CCITT in the last two, timeouts little-endian. The custom per-key map is outside these sectors and cannot be read or rewritten.
 - 4522 alone did not stop the Win key, so ignored keys are also blocked by the keyboard hook.
+- The G915's game mode button sends nothing over HID++ or as a key (raw capture, four presses): only its LED and the keyboard's own key blocking change, so the app cannot follow it.
 - Error 5 on a lighting effect means software control was lost. Per-key colours are still accepted then but not shown, so the app asks every 4 s and takes control back.
 - Setting effect 0 blanks the keys briefly. It is done once per connection, never as a periodic refresh.
 - Version 1.0 cannot read settings that use the v1.1 animations (it sets the file aside).
@@ -179,6 +177,12 @@ The 3D desk of earlier versions (three.js, then Blender-rendered pictures of a d
 ## Changelog
 
 Newest first. Dates are when the work landed on `main`.
+
+### 3 December 2026: game mode with G-keys
+- Game mode can turn off G1-G5 one by one, as well as up to 16 keys, per profile. Click them on the board in the Game mode tab.
+- Game mode is started from the tab's Start button or from a new "Game mode on / off" action on any key or G-key; the key that switches it is never blocked. While it is on, the keyboard is white at half strength with the turned-off keys in red, and the start and stop animations play.
+- The keyboard's own game mode button was checked with a raw capture: it sends nothing to the PC, so G-keys and lighting follow only the app's game mode.
+- EVE Online event lights removed, and a short-lived Dota 2 lighting experiment (Valve's Game State Integration) dropped: game integrations are gone. EVE and Dota profiles already made stay as ordinary profiles.
 
 ### 3 December 2026: back to basics
 - The 3D desk, the grass and mouse pad scene and the light theme are gone. Home is one card per connected device, with a picture that follows the detected model and can be swapped.

@@ -256,3 +256,10 @@ kbd { font: 600 12.5px "Segoe UI Variable Text", "Segoe UI", sans-serif; backgro
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; margin-bottom: 8px; } .grid2 .field select { width: 100%; }
 .card .field select { width: 100%; }
 .kbscroll > .page > .cols { max-width: 1120px; margin-left: auto; margin-right: auto; }
+
+/* game mode start button */
+.gm-go { font-size: 15px; padding: 9px 18px; }
+.gm-live { display: inline-flex; align-items: center; gap: 7px; font: italic 800 15px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif; text-transform: uppercase; color: #ff6a55; }
+.gm-live i { width: 10px; height: 10px; border-radius: 50%; background: #ff2a1a; box-shadow: 0 0 10px #ff2a1a; animation: gm-blink 1s ease-in-out infinite; }
+@keyframes gm-blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .gm-live i { animation: none; } }

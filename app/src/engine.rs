@@ -5,7 +5,6 @@
 //! device configuration, which is what keeps the thumb wheel from stalling.
 use crate::actions::{self, Effectful, Runner};
 use crate::config::{self, Action, Config, LightMode, Lighting, MouseCfg, Step, ThumbMode};
-use crate::eve;
 use crate::g915::{self, Battery, G915};
 use crate::hid;
 use crate::hidpp::{Channel, PpError, PpEvent};
@@ -49,6 +48,8 @@ pub struct State {
     pub lights_off: bool,
     pub hands_off: bool,
     pub recording: bool,
+    /// Game mode started from the app or a key set to it (the G915's own button cannot be read).
+    pub game_mode: bool,
     pub ghub: bool,
     pub options: bool,
     pub fps: u32,
@@ -109,8 +110,6 @@ pub struct Engine {
     preview: Mutex<Option<Instant>>,
     /// Gallery item being tried out, and when that began.
     trying: Mutex<Option<(Lighting, Instant)>>,
-    /// What EVE's log said lately.
-    eve: Mutex<Vec<eve::Event>>,
     mr: Mutex<Mr>,
     /// Last thumb wheel movement, for the activity log.
     turn: Mutex<(Instant, i16)>,
@@ -138,6 +137,7 @@ impl Engine {
                 lights_off: false,
                 hands_off: false,
                 recording: false,
+                game_mode: false,
                 ghub: false,
                 options: false,
                 fps: 0,
@@ -170,7 +170,6 @@ impl Engine {
             quit: AtomicBool::new(false),
             preview: Mutex::new(None),
             trying: Mutex::new(None),
-            eve: Mutex::new(vec![]),
             mr: Mutex::new(Mr::default()),
             turn: Mutex::new((Instant::now(), 0)),
             thumb_dir: Mutex::new((0, Instant::now(), 0)),
@@ -186,8 +185,6 @@ impl Engine {
         spawn("lights", Box::new(move || c.lights()));
         let c = e.clone();
         spawn("monitor", Box::new(move || c.monitor()));
-        let c = e.clone();
-        spawn("eve", Box::new(move || c.eve_log()));
         e
     }
 
@@ -223,7 +220,8 @@ impl Engine {
     fn refresh_remaps(&self) {
         let (id, bank) = { let s = self.st.lock().unwrap(); (s.profile.clone(), s.bank) };
         let c = self.cfg.read().unwrap();
-        self.hook.set_remaps(c.profile(&id).key_actions(bank as usize).iter());
+        let game = self.st.lock().unwrap().game_mode;
+        self.hook.set_remaps(c.profile(&id).key_actions(bank as usize, game).iter());
     }
 
     pub fn set_config(&self, new: Config) -> Result<(), String> {
@@ -275,6 +273,16 @@ impl Engine {
     /// Plays the game mode animation on the keyboard (on or off).
     pub fn game_anim(&self, on: bool) { *self.game_anim.lock().unwrap() = Some(on); self.log(format!("Game mode animation: {}", if on { "on" } else { "off" })); }
 
+    /// Game mode on or off: plays its animation, blocks its keys and silences its G-keys.
+    pub fn set_game_mode(&self, on: bool) {
+        if self.st.lock().unwrap().game_mode == on { return; }
+        self.update(|s| s.game_mode = on);
+        *self.game_anim.lock().unwrap() = Some(on);
+        self.refresh_remaps();
+        let (keys, g) = { let s = self.state(); let c = self.cfg.read().unwrap(); let p = c.profile(&s.profile); (p.game_keys.join(" "), p.game_gkeys.iter().map(|g| format!("G{g}")).collect::<Vec<_>>().join(" ")) };
+        self.log(if on { format!("Game mode on: blocks {keys} {g}") } else { "Game mode off".into() });
+    }
+
     pub fn set_bank(&self, b: u8) {
         self.update(|s| s.bank = b.min(2));
         self.refresh_remaps();
@@ -285,46 +293,6 @@ impl Engine {
 
     /// Shows a look without saving it. Ends by itself if the window never says so.
     pub fn try_light(&self, l: Option<Lighting>) { *self.trying.lock().unwrap() = l.map(|l| (l, Instant::now())); }
-
-    /// Runs the event lights once, so they can be seen without undocking.
-    pub fn eve_demo(self: &Arc<Self>) {
-        let me = self.clone();
-        std::thread::spawn(move || {
-            use eve::Kind::*;
-            for (kind, amount, wait) in [(Undock, 0.0, 1600), (Jump, 0.0, 2000), (Dealt, 120.0, 400), (Dealt, 90.0, 600), (Hit, 60.0, 500), (Hit, 160.0, 500), (Hit, 220.0, 700), (Hit, 240.0, 900), (Tackled, 0.0, 1800), (Drain, 80.0, 1500), (Repair, 300.0, 1500), (Warning, 0.0, 1600), (Mining, 0.0, 1600), (Bounty, 9000.0, 0)] {
-                let at = me.hook.now();
-                me.eve.lock().unwrap().push(eve::Event { kind, amount, at });
-                std::thread::sleep(Duration::from_millis(wait));
-            }
-        });
-    }
-
-    fn eve_log(self: Arc<Self>) {
-        let dir = system::documents().join("EVE").join("logs").join("Gamelogs");
-        let mut tail: Option<eve::Tail> = None;
-        let mut told = Instant::now();
-        let mut counts: HashMap<String, u32> = HashMap::new();
-        while !self.quit.load(SeqCst) {
-            std::thread::sleep(Duration::from_millis(150));
-            let on = { let s = self.state(); let c = self.cfg.read().unwrap(); c.profile(&s.profile).banks[s.bank as usize].lighting.game.as_deref() == Some("eve") };
-            if !on { if tail.take().is_some() { self.eve.lock().unwrap().clear(); } continue; }
-            if tail.is_none() { self.log(if dir.is_dir() { "EVE: following the game log" } else { "EVE: no game log folder found" }); }
-            let got = tail.get_or_insert_with(Default::default).poll(&dir);
-            let now = self.hook.now();
-            let mut e = self.eve.lock().unwrap();
-            e.retain(|x| now - x.at < eve::LIFE);
-            for (kind, amount) in got { *counts.entry(format!("{kind:?}")).or_default() += 1; e.push(eve::Event { kind, amount, at: now }); }
-            let over = e.len().saturating_sub(600);
-            e.drain(..over);
-            drop(e);
-            if told.elapsed() > Duration::from_secs(30) && !counts.is_empty() {
-                told = Instant::now();
-                let mut v: Vec<_> = counts.drain().map(|(k, n)| format!("{k} {n}")).collect();
-                v.sort();
-                self.log(format!("EVE events: {}", v.join(", ")));
-            }
-        }
-    }
 
     /// `true` hands both devices back to their own memory and stops touching them.
     pub fn set_hands_off(&self, on: bool) {
@@ -684,7 +652,8 @@ impl Engine {
         self.mark(&src, down);
         if !down { let e = self.runner.release(&src); return self.run_effect(e); }
         if let Some(i) = KEYS.iter().position(|k| k.id == src) { self.hook.press_visual(i); }
-        let (profile, bank) = { let s = self.st.lock().unwrap(); (s.profile.clone(), s.bank) };
+        let (profile, bank, game) = { let s = self.st.lock().unwrap(); (s.profile.clone(), s.bank, s.game_mode) };
+        if self.cfg.read().unwrap().profile(&profile).gkey_off(bank as usize, g, game) { return self.log(format!("G{} is off in game mode", g + 1)); }
         {
             let mut mr = self.mr.lock().unwrap();
             if mr.armed && mr.target.is_none() {
@@ -849,6 +818,7 @@ impl Engine {
                 }
             }
             Effectful::LightsToggle => self.update(|s| s.lights_off = !s.lights_off),
+            Effectful::GameMode => { let on = !self.st.lock().unwrap().game_mode; self.set_game_mode(on); }
             Effectful::Error(m) | Effectful::Notice(m) => self.notice(m),
         }
     }
@@ -929,15 +899,13 @@ impl Engine {
                 }
             }
             let s = self.state();
-            let (l, sl, eve_profile) = { let c = self.cfg.read().unwrap(); let p = c.profile(&s.profile); (p.banks[s.bank as usize].lighting.clone(), c.sleep.clone(), p.is_eve()) };
+            let (l, sl, blocked) = { let c = self.cfg.read().unwrap(); let p = c.profile(&s.profile); (p.banks[s.bank as usize].lighting.clone(), c.sleep.clone(), p.game_blocked()) };
             let trial = { let mut t = self.trying.lock().unwrap(); if t.as_ref().is_some_and(|x| x.1.elapsed().as_secs() > 12) { *t = None; } t.as_ref().map(|x| x.0.clone()) };
             let l = trial.unwrap_or(l);
             if scene != (s.profile.clone(), s.bank) { scene = (s.profile.clone(), s.bank); scene_at = Some((tick, 0)); }
             let presses = self.hook.presses();
             let now = self.hook.now();
-            let mut base = lighting::render(&l, t0.elapsed().as_secs_f32(), &presses, now);
-            let game = l.game.as_deref() == Some("eve") && !matches!(l.mode, LightMode::Off | LightMode::Onboard);
-            if game { base = eve::paint(base, &self.eve.lock().unwrap(), now, eve_profile.then_some(l.a)); }
+            let base = if s.game_mode { lighting::game_mode(&blocked) } else { lighting::render(&l, t0.elapsed().as_secs_f32(), &presses, now) };
 
             if idle_at.elapsed() > Duration::from_millis(150) {
                 let (read, passed) = (system::idle_secs(), idle_at.elapsed().as_secs_f32());
@@ -1043,7 +1011,7 @@ impl Engine {
                 if s.fps != f { self.update(|s| s.fps = f); }
             }
             let pressed = l.overlay.is_some() && presses.last().is_some_and(|p| now - p.1 < lighting::PRESS_MEMORY);
-            let moving = anim.is_some() || l.mode == LightMode::Effect || pressed || game || level != goal;
+            let moving = anim.is_some() || l.mode == LightMode::Effect || pressed || level != goal;
             let budget = Duration::from_millis(if moving { 33 } else { 60 });
             std::thread::sleep(budget.saturating_sub(tick.elapsed()).max(Duration::from_millis(1)));
         }

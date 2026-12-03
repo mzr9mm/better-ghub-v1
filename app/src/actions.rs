@@ -111,7 +111,7 @@ enum Held { Keys(Vec<String>), Mouse(String), Loop(Arc<AtomicBool>), Shift, Noth
 
 /// Things only the engine can do.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Effectful { Profile(String), Bank(u8), DpiCycle(Vec<u16>), DpiShift(u16), DpiRestore, WheelMode, LightsToggle, Error(String), Notice(String) }
+pub enum Effectful { Profile(String), Bank(u8), DpiCycle(Vec<u16>), DpiShift(u16), DpiRestore, WheelMode, LightsToggle, GameMode, Error(String), Notice(String) }
 
 #[derive(Default)]
 pub struct Runner {
@@ -176,6 +176,7 @@ impl Runner {
             Action::DpiShift { dpi } => { eff = Some(Effectful::DpiShift(*dpi)); Held::Shift }
             Action::WheelMode => { eff = Some(Effectful::WheelMode); Held::Nothing }
             Action::LightsToggle => { eff = Some(Effectful::LightsToggle); Held::Nothing }
+            Action::GameMode => { eff = Some(Effectful::GameMode); Held::Nothing }
             Action::MicMute => { eff = Some(match crate::system::toggle_mic() { Ok(true) => Effectful::Notice("Microphone muted".into()), Ok(false) => Effectful::Notice("Microphone on".into()), Err(e) => Effectful::Error(e) }); Held::Nothing }
         };
         self.held.lock().unwrap().insert(src.into(), held);

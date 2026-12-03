@@ -41,7 +41,7 @@ export const SYSTEM: Group[] = [
   { name: 'Media', items: [{ name: 'Play / pause', a: K('play') }, { name: 'Stop', a: K('stop') }, { name: 'Previous track', a: K('prev') }, { name: 'Next track', a: K('next') }] },
   { name: 'OS', items: [{ name: 'Lock', a: K('lwin', 'l'), find: 'lock screen' }, { name: 'File Explorer', a: K('lwin', 'e') }, { name: 'Settings', a: K('lwin', 'i') }, { name: 'Windows search', a: K('lwin', 's') }, { name: 'Calculator', a: K('calc') }, { name: 'Screen snip', a: K('lwin', 'lshift', 's') }, { name: 'Show / hide desktop', a: K('lwin', 'd') }] },
   { name: 'Mouse', items: [{ name: 'Primary click', a: MB('left') }, { name: 'Secondary click', a: MB('right') }, { name: 'Middle click', a: MB('middle') }, { name: 'Back', a: MB('back') }, { name: 'Forward', a: MB('forward') }, { name: 'DPI cycle', a: { type: 'dpiCycle', steps: [800, 1200, 2000] }, open: true }, { name: 'DPI while held', a: { type: 'dpiShift', dpi: 400 }, open: true, find: 'dpi shift sniper' }, { name: 'Ratchet / free spin', a: { type: 'wheelMode' }, find: 'wheel' }] },
-  { name: 'Device', items: [{ name: 'Switch profile', a: { type: 'profile', id: 'default' }, open: true }, { name: 'Switch M bank', a: { type: 'bank', bank: 0 }, open: true }, { name: 'Lights on / off', a: { type: 'lightsToggle' } }] },
+  { name: 'Device', items: [{ name: 'Switch profile', a: { type: 'profile', id: 'default' }, open: true }, { name: 'Switch M bank', a: { type: 'bank', bank: 0 }, open: true }, { name: 'Lights on / off', a: { type: 'lightsToggle' } }, { name: 'Game mode on / off', a: { type: 'gameMode' } }] },
 ];
 
 const same = (a: Action, b: Action) => JSON.stringify(a) === JSON.stringify(b);

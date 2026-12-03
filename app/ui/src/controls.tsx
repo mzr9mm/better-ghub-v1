@@ -165,7 +165,7 @@ const keysOf = (...keys: string[]): Action => ({ type: 'keys', keys });
 const FRESH: Record<string, () => Action> = {
   default: () => ({ type: 'default' }), disabled: () => ({ type: 'disabled' }), keys: () => keysOf(), macro: () => ({ type: 'macro', steps: [], repeat: 'once' }), text: () => ({ type: 'text', text: '' }),
   launch: () => ({ type: 'launch', target: '', args: '' }), command: () => ({ type: 'command', command: '' }), mouse: () => ({ type: 'mouse', button: 'middle' }), profile: () => ({ type: 'profile', id: 'default' }),
-  bank: () => ({ type: 'bank', bank: 0 }), dpiCycle: () => ({ type: 'dpiCycle', steps: [800, 1300, 2000] }), dpiShift: () => ({ type: 'dpiShift', dpi: 400 }), wheelMode: () => ({ type: 'wheelMode' }), lightsToggle: () => ({ type: 'lightsToggle' }),
+  bank: () => ({ type: 'bank', bank: 0 }), dpiCycle: () => ({ type: 'dpiCycle', steps: [800, 1300, 2000] }), dpiShift: () => ({ type: 'dpiShift', dpi: 400 }), wheelMode: () => ({ type: 'wheelMode' }), lightsToggle: () => ({ type: 'lightsToggle' }), gameMode: () => ({ type: 'gameMode' }),
   gesture: () => ({ type: 'gesture', tap: keysOf('lwin', 'tab'), up: keysOf('lwin', 'up'), down: keysOf('lwin', 'd'), left: keysOf('lctrl', 'lwin', 'left'), right: keysOf('lctrl', 'lwin', 'right') }),
 };
 

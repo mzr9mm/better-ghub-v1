@@ -379,6 +379,11 @@ pub fn game_on(p: f32, base: &Frame) -> Frame {
         .collect()
 }
 
+/// Game mode's own look: every key white at half strength, the keys it turns off red.
+pub fn game_mode(blocked: &[String]) -> Frame {
+    KEYS.iter().map(|k| if blocked.iter().any(|b| b == k.id) { [255, 0, 0] } else { [128, 128, 128] }).collect()
+}
+
 /// Game mode off, about 1.6 s: a chequered flag waves across the board, the smoke clears to dark,
 /// and the lighting comes back.
 pub fn game_off(p: f32, from: &Frame, base: &Frame) -> Frame {
@@ -548,6 +553,12 @@ pub fn packets(cur: &[Option<Rgb>], next: &Frame) -> Vec<(u8, [u8; 16])> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_mode_is_half_white_with_red_blocked_keys() {
+        let f = game_mode(&["g1".into(), "lwin".into()]);
+        let at = |id: &str| f[KEYS.iter().position(|k| k.id == id).unwrap()];
+        assert_eq!((at("g1"), at("lwin"), at("a"), at("g2")), ([255, 0, 0], [255, 0, 0], [128, 128, 128], [128, 128, 128]));
+    }
     #[test]
     fn game_animations_cover_every_key() {
         let base: Frame = KEYS.iter().map(|_| [10, 200, 120]).collect();

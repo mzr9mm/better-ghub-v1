@@ -26,7 +26,7 @@ const MIXES: [string, string, string, string, Rgb, Rgb, number][] = [
 ];
 
 export function items(boot: Boot, cfg: Config): Item[] {
-  const blank: Lighting = { mode: 'effect', keys: {}, effect: 'aurora', speed: 45, a: [0, 200, 255], b: [255, 60, 40], overlay: null, game: null };
+  const blank: Lighting = { mode: 'effect', keys: {}, effect: 'aurora', speed: 45, a: [0, 200, 255], b: [255, 60, 40], overlay: null };
   return [
     ...cfg.presets.map((p, i): Item => ({ id: 'my:' + p.name, name: p.name, kind: 'mine', mine: i, look: p.lighting ?? { ...blank, mode: 'keys', keys: p.keys } })),
     ...MIXES.map(([id, name, effect, overlay, a, b, speed]): Item => ({ id, name, kind: 'reactive', look: { ...blank, effect, overlay, a, b, speed } })),
@@ -98,11 +98,11 @@ function readShared(text: string, layout: Key[]): { name: string; lighting: Ligh
     if (typeof name !== 'string' || !name.trim() || !l || !['keys', 'effect'].includes(l.mode) || !EFFECTS.some(e => e[0] === l.effect) || !colour(l.a) || !colour(l.b) || !Number.isInteger(l.speed) || l.speed < 1 || l.speed > 100) return null;
     const keys: Record<string, Rgb> = {};
     for (const k of layout) if (colour(l.keys?.[k.id])) keys[k.id] = l.keys[k.id];
-    return { name: name.trim().slice(0, 40), lighting: { mode: l.mode, keys, effect: l.effect, speed: l.speed, a: l.a, b: l.b, overlay: LAYERS.includes(l.overlay) ? l.overlay : null, game: null } };
+    return { name: name.trim().slice(0, 40), lighting: { mode: l.mode, keys, effect: l.effect, speed: l.speed, a: l.a, b: l.b, overlay: LAYERS.includes(l.overlay) ? l.overlay : null } };
   } catch { return null; }
 }
 
-export const applyLook = (x: Lighting, v: Lighting) => { const { mode, keys, game: _, ...rest } = v; Object.assign(x, rest, { mode }); if (mode === 'keys') x.keys = { ...keys }; };
+export const applyLook = (x: Lighting, v: Lighting) => { const { mode, keys, ...rest } = v; Object.assign(x, rest, { mode }); if (mode === 'keys') x.keys = { ...keys }; };
 
 const ROWS: [Kind | 'fav', string][] = [['mine', 'Mine'], ['fav', 'Starred'], ['reactive', 'Reacts to typing'], ['animated', 'Animated'], ['static', 'Colours']];
 export function Gallery({ boot, cfg, current, onApply, edit, fail }: { boot: Boot; cfg: Config; current: Lighting; onApply: (l: Lighting) => void; edit: (f: (c: Config) => void) => void; fail: (e: unknown) => void }) {
@@ -112,7 +112,7 @@ export function Gallery({ boot, cfg, current, onApply, edit, fail }: { boot: Boo
   const [shared, setShared] = useState<string | null>(null);
   const all = useMemo(() => items(boot, cfg), [boot, cfg.presets]);
   const free = (n: string, skip?: number) => { let x = n, k = 2; while (cfg.presets.some((p, i) => i !== skip && p.name === x)) x = `${n} ${k++}`; return x; };
-  const save = (n: string, l: Lighting) => edit(c => { c.presets.unshift({ name: free(n), keys: l.keys, lighting: { ...l, game: null } }); });
+  const save = (n: string, l: Lighting) => edit(c => { c.presets.unshift({ name: free(n), keys: l.keys, lighting: { ...l } }); });
   const trying = useRef(false);
   const stop = () => { if (trying.current) { trying.current = false; invoke('try_light', { lighting: null }); } };
   useEffect(() => { window.addEventListener('pointerup', stop); window.addEventListener('blur', stop); return () => { stop(); window.removeEventListener('pointerup', stop); window.removeEventListener('blur', stop); }; }, []);

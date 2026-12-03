@@ -98,7 +98,6 @@ fn main() {
             c.brightness = 60;
             let presets: Vec<_> = lighting::PRESETS.iter().map(|(id, n)| serde_json::json!({ "id": id, "name": n, "keys": lighting::preset(id) })).collect();
             let extra: Vec<_> = bghub::actions::EXTRA.iter().map(|x| serde_json::json!([x.0, x.1])).collect();
-            c.add_eve();
             let mk = |e: Effect| bghub::config::Lighting { mode: bghub::config::LightMode::Effect, effect: e, ..Default::default() };
             let mut loops = serde_json::Map::new();
             for n in ["aurora", "plasma", "rain", "ember", "starlight", "breathing", "scanner", "wave", "cycle", "ripple", "reactive", "nebula", "shockwave", "water", "lightning", "fireworks", "gravity", "heat", "comet", "energy"] {
@@ -175,16 +174,6 @@ fn main() {
             }
         }
         Some("idlerace") => println!("reads, inputs, ahead, most ms: {:?}", bghub::system::idle_race(secs(1, 20) as f32)),
-        // Counts what the EVE reader recognises in the logs already on disk.
-        Some("evelog") => {
-            let mut n = std::collections::BTreeMap::new();
-            for f in std::fs::read_dir(bghub::system::documents().join("EVE/logs/Gamelogs")).unwrap().flatten() {
-                for l in String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).lines() {
-                    if let Some((k, _)) = bghub::eve::parse(l) { *n.entry(format!("{k:?}")).or_insert(0) += 1; }
-                }
-            }
-            println!("{n:?}");
-        }
         // Listens without sending anything; BGHUB_TRACE=1 shows replies meant for other programs too.
         Some("sniff") => {
             let _ch = [g915::PID_WIRED, g915::PID_LIGHTSPEED].into_iter().find_map(|p| Channel::open(p, printer("kb")).ok()).expect("keyboard not found");
