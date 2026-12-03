@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Pencil, Upload } from 'lucide-react';
 import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bluetooth, Cable, ChevronRight, Copy, Cpu, FolderOpen, Gamepad2, Gauge, Joystick, Keyboard as KbIcon, Layers, Lightbulb, Moon, MousePointerClick, Palette, Play, Plus, Power, Radio, RefreshCw, Repeat2, Settings as Cog, Trash2, Undo2, Unplug, Zap, type LucideIcon } from 'lucide-react';
 import { Home, Lock, LockOpen, X } from 'lucide-react';
-import { describe, hex, invoke, keyName, listen, setExtra, toUsage, usageName, type AppState, type Bank, type Boot, type Config, type Device, type Key, type BoardLight, type Lighting, type Memory, type MouseCfg, type Profile, type Rgb } from './api';
+import { describe, hex, invoke, keyName, listen, setExtra, toUsage, usageName, type Action, type AppState, type Bank, type Boot, type Config, type Device, type Key, type BoardLight, type Lighting, type Memory, type MouseCfg, type Profile, type Rgb } from './api';
 import { ActionEditor, Card, DpiSlider, mouseDpi, Color, Confirm, KeyCapture, Segments, Select, Slider, Toggle } from './controls';
 import { Keyboard } from './Keyboard';
 import { applyLook, EFFECTS, Gallery, items, LAYERS, same, soleColour } from './Gallery';
@@ -17,6 +17,12 @@ interface Ctx { boot: Boot; cfg: Config; st: AppState; profile: Profile; bank: B
 
 const THUMB: [string, string][] = [['scroll', 'Scroll sideways (smooth)'], ['scrollNotched', 'Scroll sideways (whole notches)'], ['shiftScroll', 'Shift + wheel'], ['zoom', 'Zoom'], ['volume', 'Volume'], ['tabs', 'Switch tabs'], ['custom', 'Custom actions'], ['native', 'Hardware default']];
 const thumbName = (t: string) => THUMB.find(x => x[0] === t)?.[1] ?? t;
+
+/** A bank's lighting in a few words: "Custom colours", "Ripple + EVE events", "Off". */
+function lookOf(l: Lighting) {
+  const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : l.game === 'eve' ? ' + EVE events' : '';
+  return l.mode === 'keys' ? 'Custom colours' + layer : l.mode === 'effect' ? EFFECTS.find(e => e[0] === l.effect)?.[1] + layer : l.mode === 'onboard' ? 'Keyboard memory' : 'Off';
+}
 
 function Batt({ d }: { d: Device }) {
   if (!d.connected) return null;
@@ -140,8 +146,7 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
   const kbModel = kbPick === 'auto' ? kbModelOf(st.keyboard.name) : kbPick;
   const mouseModel = mousePick === 'auto' ? mouseModelOf(st.mouse.name) : mousePick;
   const l = bank.lighting, m = profile.mouse;
-  const layer = l.overlay ? ` + ${EFFECTS.find(e => e[0] === l.overlay)?.[1]}` : l.game === 'eve' ? ' + EVE events' : '';
-  const look = l.mode === 'keys' ? 'Custom colours' + layer : l.mode === 'effect' ? EFFECTS.find(e => e[0] === l.effect)?.[1] + layer : l.mode === 'onboard' ? 'Keyboard memory' : 'Off';
+  const look = lookOf(l);
   const light = st.lights_off ? 'Switched off' : st.phase === 'off' ? 'Asleep' : st.phase === 'dim' ? `${look}, dimmed` : look;
   const swap = <T extends string>(label: string, value: T | 'auto', auto: string, list: [T, string][], set: (v: T | 'auto') => void) => (
     <label className="swap"><span>{label}</span><select value={value} onChange={e => set(e.target.value as T | 'auto')}>
@@ -605,7 +610,7 @@ function MousePage({ boot, cfg, st, profile, edit, editProfile, intent }: Ctx) {
         <div className="stagecol" data-finish={finishOf(cfg, st, model)}>
           <div className="scroll stage">
             <Mouse buttons={m.buttons} thumb={thumbName(m.thumb)} selected={pick} pressed={st.pressed} profiles={cfg.profiles} onPick={setSel}
-              callouts={tab === 'pointer' ? Object.entries(POINT).map(([id, p]) => ({ id, name: p.name, value: p.value })) : undefined} />
+              callouts={tab === 'pointer' ? Object.entries(POINT).map(([id, p]) => ({ id, name: p.name, value: p.value, spot: id === 'thumb' ? 'thumbside' : undefined })) : undefined} />
           </div>
           <DeviceStrip d={st.mouse} rows={[['Pointer range', `${st.dpi_range[0]}–${st.dpi_range[1]} DPI`]]}>
             {list.length > 0 && <Segments label="Mouse colour" value={finishValue} options={[['auto', st.mouse_color ? `Auto · ${finishName(st.mouse_color)}` : 'Auto'], ...list]} onChange={v => edit(c => { c.mouse_color = v as Config['mouse_color']; })} />}
@@ -621,38 +626,75 @@ function MousePage({ boot, cfg, st, profile, edit, editProfile, intent }: Ctx) {
   );
 }
 
-function ProfilesPage({ cfg, st, edit, fail }: Ctx) {
+function ProfilesPage({ cfg, st, edit, fail, go }: Ctx) {
   const [id, setId] = useState(st.profile);
   const [open, setOpen] = useState<string[]>([]);
+  const [manual, setManual] = useState('');
   const i = Math.max(0, cfg.profiles.findIndex(p => p.id === id));
-  const p = cfg.profiles[i];
+  const p = cfg.profiles[i], base = i === 0, active = p.id === st.profile;
   const load = () => invoke<string[]>('window_exes').then(setOpen).catch(() => {});
   useEffect(() => { load(); }, []);
-  const add = (from: Profile) => { const n = structuredClone(from); n.id = 'p' + Date.now().toString(36); n.name = from.name + ' copy'; n.apps = []; edit(c => { c.profiles.push(n); }); setId(n.id); };
-  const [manual, setManual] = useState('');
+  /** A new profile: the settings of `from`, its own name, no apps yet. */
+  const add = (from: Profile, name: string) => { const n = structuredClone(from); n.id = 'p' + Date.now().toString(36); n.name = name; n.apps = []; edit(c => { c.profiles.push(n); }); setId(n.id); };
   const link = (exe: string) => { const e = exe.trim().toLowerCase(); if (e) edit(c => { c.profiles.forEach(q => { q.apps = q.apps.filter(a => a.toLowerCase() !== e); }); c.profiles[i].apps.push(e); }); };
+  const remove = () => {
+    const first = cfg.profiles[0].id;
+    edit(c => { c.profiles.splice(i, 1); if (c.lock === p.id) c.lock = null; });
+    if (active) invoke('choose_profile', { id: first }).catch(fail);
+    setId(first);
+  };
+  // Settings live in the profile that is in use: editing one makes it the active profile first.
+  const open_ = (page: Page) => { if (!active) invoke('choose_profile', { id: p.id }).catch(fail); go(page); };
+  const m = p.mouse, set = (a: Action) => a.type !== 'default';
+  const gkeys = p.banks.reduce((n, b) => n + b.gkeys.filter(set).length, 0), remaps = p.banks.reduce((n, b) => n + Object.values(b.remaps).filter(set).length, 0);
+  const buttons = Object.values(m.buttons).filter(set).length;
   return (
-    <div className="scroll"><div className="page cols">
+    <div className="scroll"><div className="page cols profiles">
       <Card title="Profiles" icon={Layers} note={`${cfg.profiles.length}`}>
-        <div className="list">{cfg.profiles.map(q => <button key={q.id} className={q.id === p.id ? 'on' : ''} aria-pressed={q.id === p.id} onClick={() => setId(q.id)}><b>{q.name}</b><span>{q === cfg.profiles[0] ? 'Everywhere else' : q.apps.join(', ') || 'No apps yet'}{q.id === st.profile ? ' (active)' : ''}</span></button>)}</div>
-        <div className="inline gap"><button className="btn" onClick={() => add(p)}><Plus size={14} /> New profile from {p.name}</button>
-          {!cfg.profiles.some(q => q.id === 'eve') && <button className="btn" onClick={() => invoke('add_eve_profile').catch(fail)}><Plus size={14} /> EVE Online profile</button>}</div>
+        <div className="list">{cfg.profiles.map((q, n) => <button key={q.id} className={q.id === p.id ? 'on' : ''} aria-pressed={q.id === p.id} onClick={() => setId(q.id)}><b>{q.name || 'Unnamed'}</b><span>{n === 0 ? 'Everywhere else' : q.apps.join(', ') || 'No apps yet'}{q.id === st.profile ? ' · in use' : ''}{cfg.lock === q.id ? ' · locked' : ''}</span></button>)}</div>
+        <div className="inline gap">
+          <button className="btn primary" onClick={() => add(cfg.profiles[0], 'New profile')}><Plus size={14} /> New profile</button>
+          {!cfg.profiles.some(q => q.id === 'eve') && <button className="btn" onClick={() => invoke('add_eve_profile').catch(fail)}><Plus size={14} /> EVE Online profile</button>}
+        </div>
+        <p className="hint">A new profile starts with the settings of {cfg.profiles[0].name}.</p>
         <Toggle label="Follow the app in front" hint="Switches to a profile when one of its apps is focused" value={cfg.auto_switch} onChange={v => edit(c => { c.auto_switch = v; })} />
       </Card>
-      <Card title={p.name}>
-        <label className="field"><b>Name</b><input value={p.name} onChange={e => edit(c => { c.profiles[i].name = e.target.value; })} /></label>
-        {i === 0 ? <p className="hint">This profile is used whenever no other profile matches.</p> : (
-          <>
-            <h3>Apps</h3>
-            {p.apps.length === 0 && <p className="hint">Add an app and this profile turns on when it comes to the front.</p>}
-            <div className="chips">{p.apps.map(a => <button key={a} className="btn on" title="Remove" onClick={() => edit(c => { c.profiles[i].apps = c.profiles[i].apps.filter(x => x !== a); })}>{a} <Trash2 size={13} /></button>)}</div>
-            <form className="inline gap" onSubmit={e => { e.preventDefault(); link(manual); setManual(''); }}><input aria-label="Program file" placeholder="game.exe" value={manual} onChange={e => setManual(e.target.value)} /><button className="btn" disabled={!manual.trim()}>Add</button></form>
-            <div className="inline gap"><b className="lbl">Open now</b><button className="icon" aria-label="Refresh list" onClick={load}><RefreshCw size={14} /></button></div>
-            <div className="chips">{open.filter(o => !p.apps.includes(o)).map(o => <button key={o} className="btn" onClick={() => link(o)}><Plus size={13} /> {o}</button>)}</div>
-            <div className="inline gap"><button className="btn" onClick={() => add(p)}><Copy size={14} /> Duplicate</button><Confirm className="btn" ask={`Delete ${p.name}?`} onYes={() => { edit(c => { c.profiles.splice(i, 1); }); setId(cfg.profiles[0].id); }}><Trash2 size={14} /> Delete</Confirm></div>
-          </>
-        )}
-      </Card>
+      <div className="stack">
+        <Card title={p.name || 'Unnamed'} icon={Pencil} note={active ? 'In use' : undefined}>
+          <label className="field"><b>Name</b><input aria-label="Profile name" maxLength={40} value={p.name} onChange={e => edit(c => { c.profiles[i].name = e.target.value; })} onBlur={() => { if (!p.name.trim()) edit(c => { c.profiles[i].name = base ? 'Desktop' : 'Profile'; }); }} /></label>
+          <div className="inline gap">
+            {!active && <button className="btn" onClick={() => invoke('choose_profile', { id: p.id }).catch(fail)}><Check size={14} /> Use now</button>}
+            <button className="btn" onClick={() => add(p, p.name + ' copy')}><Copy size={14} /> Duplicate</button>
+            {base ? <span className="hint">The base profile cannot be deleted: it is used whenever no other profile matches.</span>
+              : <Confirm className="btn" ask={`Delete ${p.name}? Its settings and app links are lost.`} onYes={remove}><Trash2 size={14} /> Delete</Confirm>}
+          </div>
+        </Card>
+        {!base && <Card title="Apps" icon={Joystick} note={`${p.apps.length}`}>
+          {p.apps.length === 0 ? <p className="hint">Add an app and this profile turns on when that app comes to the front.</p>
+            : <div className="chips">{p.apps.map(a => <button key={a} className="btn on" title="Remove" aria-label={`Remove ${a}`} onClick={() => edit(c => { c.profiles[i].apps = c.profiles[i].apps.filter(x => x !== a); })}>{a} <X size={13} /></button>)}</div>}
+          <form className="inline gap" onSubmit={e => { e.preventDefault(); link(manual); setManual(''); }}><input aria-label="Program file" placeholder="game.exe" value={manual} onChange={e => setManual(e.target.value)} /><button className="btn" disabled={!manual.trim()}>Add</button></form>
+          <div className="inline gap"><b className="lbl">Open now</b><button className="icon" aria-label="Refresh list" onClick={load}><RefreshCw size={14} /></button></div>
+          <div className="chips">{open.filter(o => !p.apps.includes(o)).map(o => <button key={o} className="btn" onClick={() => link(o)}><Plus size={13} /> {o}</button>)}</div>
+        </Card>}
+        <Card title="Settings in this profile" icon={Cog}>
+          <p className="hint">{base ? 'Used everywhere no other profile matches.' : p.apps.length ? `Used while ${p.apps.join(', ')} ${p.apps.length > 1 ? 'are' : 'is'} in front.` : 'Not linked to an app yet: it is used when you pick it.'}</p>
+          <dl className="facts">
+            {p.banks.map((b, n) => <div key={n}><dt>Lighting M{n + 1}</dt><dd>{lookOf(b.lighting)}</dd></div>)}
+            <div><dt>G-keys set</dt><dd>{gkeys || 'None'}</dd></div>
+            <div><dt>Remapped keys</dt><dd>{remaps || 'None'}</dd></div>
+            <div><dt>Ignored keys</dt><dd>{p.disabled_keys.length || 'None'}</dd></div>
+            <div><dt>Pointer</dt><dd>{m.dpi} DPI</dd></div>
+            <div><dt>Wheel</dt><dd>{m.ratchet ? (m.smartshift ? 'SmartShift' : 'Ratchet') : 'Free spin'}</dd></div>
+            <div><dt>Thumb wheel</dt><dd>{thumbName(m.thumb)}</dd></div>
+            <div><dt>Buttons set</dt><dd>{buttons || 'None'}</dd></div>
+          </dl>
+          <div className="inline gap">
+            <button className="btn" onClick={() => open_('keyboard')}><KbIcon size={14} /> Keyboard settings</button>
+            <button className="btn" onClick={() => open_('mouse')}><MousePointerClick size={14} /> Mouse settings</button>
+          </div>
+          {!active && <p className="hint">Opening them puts this profile in use, so you see and change its own settings.</p>}
+        </Card>
+      </div>
     </div></div>
   );
 }

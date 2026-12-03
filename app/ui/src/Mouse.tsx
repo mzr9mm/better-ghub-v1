@@ -84,10 +84,11 @@ const SPOTS: Record<string, [number, number, 'l' | 'r', number, LucideIcon]> = {
   middle: [424, 86, 'r', 70, MousePointerClick], shift: [422, 157, 'r', 168, ToggleLeft], thumb: [322, 190, 'l', 110, Disc3], gesture: [276, 232, 'l', 236, Move],
   forward: [412, 503, 'l', 532, ArrowRightCircle], back: [468, 481, 'r', 430, ArrowLeftCircle],
   // Point and scroll: the main wheel, the sensor under the palm.
-  wheel: [424, 86, 'r', 70, Disc3], pointer: [440, 300, 'r', 300, Gauge],
+  // Wheel box on the left, wired to the wheel on the top view; thumb wheel box at the bottom, wired to the side view's thumb wheel.
+  wheel: [424, 86, 'l', 150, Disc3], pointer: [440, 300, 'r', 300, Gauge], thumbside: [424, 466, 'l', 540, Disc3],
 };
 /** A callout: which part, its title, and what it is set to. */
-export interface Callout { id: string; name: string; value: string }
+export interface Callout { id: string; name: string; value: string; /** Where it sits, when not at its part's usual spot. */ spot?: string }
 const cut = (t: string) => (t.length > 18 ? t.slice(0, 17) + '…' : t);
 
 export function Mouse({ buttons, thumb, selected, pressed, profiles, onPick, callouts }: { buttons: Record<string, Action>; thumb: string; selected?: string; pressed: string[]; profiles: Profile[]; onPick?: (id: string) => void; /** Other callouts than the buttons. */ callouts?: Callout[] }) {
@@ -102,8 +103,8 @@ export function Mouse({ buttons, thumb, selected, pressed, profiles, onPick, cal
         <linearGradient id="mSteel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6f7375" /><stop offset=".3" stopColor="#e6e8e9" /><stop offset=".6" stopColor="#a5a9ab" /><stop offset="1" stopColor="#4e5254" /></linearGradient>
       </defs>
       {onPick ? <><g transform={TOP}><Top cls={cls} on={on} /></g><g transform={SIDE}><Side cls={cls} on={on} /></g></> : <Top cls={cls} on={on} />}
-      {onPick && (callouts ?? Object.keys(PARTS).map(id => ({ id, name: PARTS[id].name, value: id === 'thumb' ? thumb : describe(buttons[id], profiles) }))).map(({ id, name, value }) => {
-        const [ax, ay, side, y, I] = SPOTS[id];
+      {onPick && (callouts ?? Object.keys(PARTS).map((id): Callout => ({ id, name: PARTS[id].name, value: id === 'thumb' ? thumb : describe(buttons[id], profiles) }))).map(({ id, name, value, spot }) => {
+        const [ax, ay, side, y, I] = SPOTS[spot ?? id];
         const x = side === 'l' ? LEFT : RIGHT, edge = side === 'l' ? LEFT + BOX_W : RIGHT, knee = edge + (side === 'l' ? 26 : -26);
         return (
           <g key={id} className={'callout' + (selected === id ? ' sel' : '')} role="button" tabIndex={0} aria-label={name} aria-pressed={selected === id} onClick={() => onPick(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(id); } }}>
