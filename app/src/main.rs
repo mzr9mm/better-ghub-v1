@@ -42,6 +42,8 @@ fn set_config(app: AppHandle, e: E, config: Config) -> Result<(), String> { matc
 #[tauri::command]
 fn choose_profile(e: E, id: String) { e.choose_profile(&id) }
 #[tauri::command]
+fn game_anim(e: E, on: bool) { e.game_anim(on) }
+#[tauri::command]
 fn set_bank(e: E, bank: u8) { e.set_bank(bank) }
 #[tauri::command]
 fn preview_off(e: E) { e.preview_off() }
@@ -238,7 +240,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            boot, frame, get_config, set_config, choose_profile, set_bank, preview_off, try_light, loop_frames, eve_demo, add_eve_profile, set_hands_off, reconnect, test_action, record_start, record_stop, logs, window_exes,
+            boot, frame, get_config, set_config, choose_profile, game_anim, set_bank, preview_off, try_light, loop_frames, eve_demo, add_eve_profile, set_hands_off, reconnect, test_action, record_start, record_stop, logs, window_exes,
             set_autostart, stop_conflict, onboard_read, onboard_backup, onboard_write, onboard_restore, onboard_select, open_folder, quit
         ])
         .run(tauri::generate_context!())

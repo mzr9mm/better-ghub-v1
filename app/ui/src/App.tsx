@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Pencil, Upload } from 'lucide-react';
 import { ArrowLeft, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bluetooth, Cable, ChevronRight, Copy, Cpu, FolderOpen, Gamepad2, Gauge, Joystick, Keyboard as KbIcon, Layers, Lightbulb, Moon, MousePointerClick, Palette, Play, Plus, Power, Radio, RefreshCw, Repeat2, Settings as Cog, Trash2, Undo2, Unplug, Zap, type LucideIcon } from 'lucide-react';
-import { X } from 'lucide-react';
+import { Home, Lock, LockOpen, X } from 'lucide-react';
 import { describe, hex, invoke, keyName, listen, setExtra, toUsage, usageName, type Action, type AppState, type Bank, type Boot, type Config, type Device, type Key, type BoardLight, type Lighting, type Memory, type MouseCfg, type Profile, type Rgb } from './api';
 import { ActionEditor, Card, DpiSlider, mouseDpi, Color, Confirm, KeyCapture, Segments, Select, Slider, Toggle } from './controls';
 import { Keyboard } from './Keyboard';
 import { applyLook, EFFECTS, Gallery, items, LAYERS, same, soleColour } from './Gallery';
 import { Mouse, PARTS } from './Mouse';
-import { kbPoint, MAT_T, mousePoint, mouseView, PAD, PAD_AT, Stage3D, StageSlot, useModels, type MouseColor, type Spot, type V3, type View } from './Stage3D';
+import { FINISHES, kbModelOf, kbPoint, MAT_T, mouseModelOf, mousePoint, mouseView, PAD, PAD_AT, Stage3D, StageSlot, useModels, type MouseColor, type Spot, type V3, type View } from './Stage3D';
 import { ANCHORS } from './MouseStage';
 
 type Page = 'home' | 'keyboard' | 'mouse' | 'profiles' | 'settings';
@@ -22,7 +22,7 @@ function Batt({ d }: { d: Device }) {
   if (!d.connected) return null;
   if (!d.battery) return <span className="batt none">{d.link}</span>;
   const b = d.battery, I = b.charging ? BatteryCharging : b.percent > 60 ? BatteryFull : b.percent > 20 ? BatteryMedium : BatteryLow;
-  return <span className={'batt' + (b.percent <= 20 && !b.charging ? ' low' : '')} title={b.charging && b.percent === 0 ? 'Charging' : b.detail} aria-label={b.charging && b.percent === 0 ? 'Charging' : undefined}><I size={17} />{b.charging && b.percent === 0 ? '' : b.percent + '%'}</span>;
+  return <span className={'batt' + (b.charging ? ' charge' : b.percent <= 20 ? ' low' : '')} title={b.charging && b.percent === 0 ? 'Charging' : b.detail} aria-label={b.charging && b.percent === 0 ? 'Charging' : undefined}><I size={17} />{b.charging && b.percent === 0 ? '' : b.percent + '%'}</span>;
 }
 
 export default function App() {
@@ -69,19 +69,28 @@ export default function App() {
     editProfile: f => edit(c => { const p = c.profiles.find(p => p.id === profile.id); if (p) f(p); }),
     editBank: f => edit(c => { const p = c.profiles.find(p => p.id === profile.id); if (p) f(p.banks[st.bank]); }),
   };
-  const titles: Record<Page, string> = { home: 'Devices', keyboard: 'G915', mouse: 'MX Master 3', profiles: 'Profiles', settings: 'Settings' };
-  const dev = page === 'keyboard' ? st.keyboard : page === 'mouse' ? st.mouse : null;
   const online = +st.keyboard.connected + +st.mouse.connected;
   return (
     <div className="app">
       <header className="bar">
-        <div className="title">
-          {page !== 'home' && <button className="icon box" aria-label="Back to devices" title="Back to devices" onClick={() => go('home')}><ArrowLeft size={17} /></button>}
-          <div className={dev ? 'title' : 'stacked'}><h1>{titles[page]}</h1>{page === 'home' ? <p>{online} of 2 connected{st.hands_off ? ', running on their own memory' : ''}</p> : dev && <><LinkLine d={dev} /><Batt d={dev} /></>}</div>
-        </div>
+        {/* Always there: jump between the desk and each device. */}
+        <nav className="devnav" aria-label="Devices">
+          <button className={page === 'home' ? 'on' : ''} aria-current={page === 'home' ? 'page' : undefined} onClick={() => go('home')}>
+            <Home size={16} /><span><b>Desk</b><small>{online} of 2 connected</small></span>
+          </button>
+          {([['keyboard', st.keyboard, kbName(st.keyboard), KbIcon], ['mouse', st.mouse, mouseName(st.mouse), MousePointerClick]] as const).map(([id, d, name, I]) => (
+            <button key={id} className={page === id ? 'on' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
+              <I size={16} /><span><b>{name}<i className={'dot' + (d.connected ? ' live' : '')} aria-label={d.connected ? 'connected' : 'not connected'} /></b><small>{navLine(d)}</small></span>
+            </button>
+          ))}
+        </nav>
         <div className="grow" />
-        {cfg.auto_switch && st.exe && <span className="exe hint">In front: {st.exe}</span>}
-        {page !== 'profiles' && page !== 'settings' && <label className="prof"><span>Profile</span><select value={profile.id} onChange={e => invoke('choose_profile', { id: e.target.value })}>{cfg.profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+        {cfg.auto_switch && st.exe && !cfg.lock && <span className="exe hint">In front: {st.exe}</span>}
+        {page !== 'profiles' && page !== 'settings' && <div className={'prof' + (cfg.lock ? ' locked' : '')}>
+          <label><span>Profile</span><select value={profile.id} onChange={e => invoke('choose_profile', { id: e.target.value })}>{cfg.profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <button className="icon box lock" aria-pressed={!!cfg.lock} title={cfg.lock ? 'Locked: this profile stays, whatever app is in front, also after a restart. Click to let apps switch it again.' : 'Lock this profile: it stays, whatever app is in front, also after a restart'}
+            aria-label={cfg.lock ? 'Unlock profile' : 'Lock profile'} onClick={() => edit(c => { c.lock = c.lock ? null : profile.id; })}>{cfg.lock ? <Lock size={16} /> : <LockOpen size={16} />}</button>
+        </div>}
         {(page === 'home' || page === 'keyboard') && <Segments label="M bank" value={String(st.bank)} options={[['0', 'M1'], ['1', 'M2'], ['2', 'M3']]} onChange={b => invoke('set_bank', { bank: +b })} />}
         <button className={'btn' + (page === 'profiles' ? ' on' : '')} aria-current={page === 'profiles' ? 'page' : undefined} onClick={() => go('profiles')}><Layers size={16} /> Profiles</button>
         <button className={'btn' + (page === 'settings' ? ' on' : '')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => go('settings')}><Cog size={16} /> Settings</button>
@@ -103,12 +112,20 @@ export default function App() {
         {page === 'profiles' && <ProfilesPage {...ctx} />}
         {page === 'settings' && <SettingsPage {...ctx} />}
       </main>
-      {(models.mouse || models.keyboard) && <Stage3D mouseColor={finish(cfg, st)} mouseHere={st.mouse.connected && !st.hands_off} kbHere={st.keyboard.connected && !st.hands_off} layout={boot.layout} bank={st.bank} recording={st.recording} pressed={st.pressed} />}
+      {(models.mouse || models.keyboard) && <Stage3D mouseColor={finish(cfg, st)} mouseHere={st.mouse.connected && !st.hands_off} kbHere={st.keyboard.connected && !st.hands_off} layout={boot.layout} bank={st.bank} recording={st.recording} pressed={st.pressed}
+        mouseModel={mouseModelOf(st.mouse.name)} kbModel={kbModelOf(st.keyboard.name)} kbLink={st.keyboard.link}
+        mouseCable={st.mouse.connected && !!st.mouse.battery?.charging} mouseCharging={!!st.mouse.battery?.charging}
+        kbCable={st.keyboard.connected && (st.keyboard.link === 'USB cable' || !!st.keyboard.battery?.charging || kbModelOf(st.keyboard.name) === 'deathstalker')} kbCharging={!!st.keyboard.battery?.charging} />}
       <div aria-live="polite">{toast && <div className={'toast' + (toast.bad ? ' bad' : '')}>{toast.text}</div>}</div>
     </div>
   );
 }
 
+/** One short status line under a device in the header. */
+const navLine = (d: Device) => !d.connected ? 'Not connected' : d.battery ? `${d.link} · ${d.battery.charging ? (d.battery.percent ? `charging ${d.battery.percent}%` : 'charging') : d.battery.percent + '%'}` : d.link;
+/** Names shown for the devices: what they call themselves, or the ones the app was made for. */
+const kbName = (d?: Device | null) => d?.name || 'G915';
+const mouseName = (d?: Device | null) => d?.name || 'MX Master 3';
 const LINKS: Record<string, LucideIcon> = { 'USB cable': Cable, Lightspeed: Zap, Bluetooth };
 function LinkLine({ d }: { d: Device }) {
   const I = !d.connected ? Unplug : LINKS[d.link] ?? Radio;
@@ -116,7 +133,15 @@ function LinkLine({ d }: { d: Device }) {
 }
 
 /** Mouse finish: the setting, or what the mouse reported, or grey. */
-const finish = (cfg: Config, st: AppState): MouseColor => cfg.mouse_color === 'graphite' || cfg.mouse_color === 'midgrey' ? cfg.mouse_color : st.mouse_color === 'graphite' ? 'graphite' : 'midgrey';
+const finish = (cfg: Config, st: AppState): MouseColor => {
+  const list = FINISHES[mouseModelOf(st.mouse.name)];
+  if (!list.length) return 'graphite';
+  const want = cfg.mouse_color && cfg.mouse_color !== 'auto' ? cfg.mouse_color : st.mouse_color ?? list[0][0];
+  // The light finish of one model stands for the light finish of the other (Mid Grey <-> Pale Grey).
+  return want === 'graphite' ? 'graphite' : list[0][0];
+};
+/** Charging, as one line: "Charging, 45%" or "Charging" when the level is not known yet. */
+const chargeText = (b: { percent: number; charging: boolean }) => b.percent === 0 ? 'Charging' : `Charging, ${b.percent}%`;
 /** Integrations that add a switch to Home once turned on in Settings. Each lives in the bank's lighting. */
 export const INTEGRATIONS: { id: string; name: string; hint: string; on: (l: Lighting) => boolean; set: (l: Lighting, on: boolean) => void }[] = [
   { id: 'eve', name: 'EVE Online events', hint: "Damage, repairs, tackle, jumps and bounties from EVE's own log files light the keyboard.", on: l => l.game === 'eve', set: (l, on) => { l.game = on ? 'eve' : null; } },
@@ -125,47 +150,31 @@ const shown = (cfg: Config) => INTEGRATIONS.filter(i => (cfg.integrations ?? ['e
 
 // Home: the desk from straight above, fitted to the pad.
 const HOME_VIEW: View = { target: [PAD_AT[0], 0, PAD_AT[2]], az: 0, el: 89, dist: 1, fit: [PAD[0] + 0.05, PAD[1] + 0.05] };
-const devLine = (d: Device) => !d.connected ? 'Asleep or out of range' : d.battery ? `${d.link}, ${d.battery.charging && d.battery.percent === 0 ? 'charging' : d.battery.percent + '%'}` : d.link;
+const devLine = (d: Device) => !d.connected ? 'Asleep or out of range' : (d.battery ? `${d.link}, ${d.battery.charging ? chargeText(d.battery).toLowerCase() : d.battery.percent + '%'}` : d.link) + (d.view_only ? ' · view only' : '');
 const at = (p: V3) => p.map(n => n.toFixed(4)).join(',');
 
 function HomePage(c: Ctx) {
-  const { cfg, st, profile, bank, go, edit, editBank, editProfile } = c;
+  const { cfg, st, profile, go } = c;
   const models = useModels();
+  const [hot, setHot] = useState<'keyboard' | 'mouse' | null>(null);
   if (models.mouse === false && models.keyboard === false) return <HomeCards {...c} />;
-  const m = profile.mouse, l = bank.lighting;
-  const setMouse = (f: (m: MouseCfg) => void) => editProfile(p => f(p.mouse));
-  const labels: Spot[] = [
-    { id: 'keyboard', on: 'world', at: kbPoint(11.97, -0.2, 0.012), side: 't', title: 'G915', lines: [devLine(st.keyboard)], icon: <KbIcon size={15} /> },
-    { id: 'mouse', at: [0, 0.03, 0.055], side: 't', title: 'MX Master 3', lines: [devLine(st.mouse)], icon: <MousePointerClick size={15} /> },
-  ];
+  const m = profile.mouse;
   const light = st.lights_off ? 'Lights off' : st.phase === 'awake' ? `Lights ${cfg.brightness}%` : st.phase === 'dim' ? 'Lights dimmed' : 'Lights asleep';
   const pad = [profile.name, `M${st.bank + 1} · ${light}`, `${st.dpi} DPI · ${st.ratchet ? (m.smartshift ? 'SmartShift' : 'Ratchet') : 'Free spin'}`, cfg.auto_switch && st.exe ? `${st.exe} in front` : ''].filter(Boolean);
-  const ints = shown(cfg);
   return (
     <div className="home">
       <div className="home-stage">
-        <StageSlot view={HOME_VIEW} spots={labels} padText={pad} onPick={id => go(id as Page)} onDevice={d => go(d)} />
+        <StageSlot view={HOME_VIEW} padText={pad} onDevice={d => go(d)} onHover={setHot} hot={hot} />
+        {/* Each device's name and state, printed on the felt; pointing at it (or its device) makes both glow. */}
+        {([['keyboard', 'kb', kbPoint(0.2, -1.25, MAT_T), st.keyboard, kbName(st.keyboard)], ['mouse', 'mouse', mousePoint([0, 0, -0.078]), st.mouse, mouseName(st.mouse)]] as const).map(([id, cls, p, d, name]) => (
+          <button key={id} className={'padmark ' + cls + (hot === id ? ' hot' : '')} data-at={at(p)} onClick={() => go(id)} onMouseEnter={() => setHot(id)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(id)} onBlur={() => setHot(null)}>
+            <b>{name}</b><span>{devLine(d)}</span>
+          </button>
+        ))}
         <div className="home-top">
           {st.hands_off
             ? <button className="btn primary" onClick={() => invoke('set_hands_off', { on: false })}><Power size={14} /> Take control</button>
             : <Confirm ask="Hand both devices back to their own memory?" onYes={() => invoke('set_hands_off', { on: true })}><Unplug size={14} /> Release devices</Confirm>}
-        </div>
-        {/* Quick settings, laid on the pad under each device. */}
-        <div className="padq kb" data-at={at(kbPoint(11.97, 7.5, MAT_T))} data-w="0.4">
-          <div className="gchips">{bank.gkeys.map((g, i) => (
-            <button key={i} className={st.pressed.includes('g' + (i + 1)) ? 'down' : ''} title={`G${i + 1}: ${g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}`} onClick={() => go('keyboard', { tab: 'gkeys', g: i })}>
-              <kbd>G{i + 1}</kbd><span>{g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}</span>
-            </button>
-          ))}</div>
-          <div className="padrow">
-            <Slider label="Brightness" unit="%" value={cfg.brightness} min={1} max={100} onChange={v => edit(x => { x.brightness = v; })} />
-            {ints.map(i => <Toggle key={i.id} label={i.name} value={i.on(l)} onChange={v => editBank(b => i.set(b.lighting, v))} />)}
-          </div>
-        </div>
-        <div className="padq mouse" data-at={at(mousePoint([0.01, 0, -0.08]))} data-w="0.2">
-          <DpiSlider label="Pointer speed" value={m.dpi} range={st.dpi_range} onChange={v => setMouse(x => { x.dpi = v; })} />
-          <Segments wide label="Wheel mode" value={m.ratchet ? 'r' : 'f'} options={[['r', 'Ratchet'], ['f', 'Free spin']]} onChange={v => setMouse(x => { x.ratchet = v === 'r'; })} />
-          <Select label="Thumb wheel" value={m.thumb} options={THUMB} onChange={v => setMouse(x => { x.thumb = v; })} />
         </div>
       </div>
     </div>
@@ -194,11 +203,11 @@ function HomeCards({ boot, cfg, st, profile, bank, go }: Ctx) {
           : <Confirm ask="Hand both devices back to their own memory?" onYes={() => invoke('set_hands_off', { on: true })}><Unplug size={14} /> Release devices</Confirm>}
       </div>
       <div className="devices">
-        {device(st.keyboard, 'keyboard', 'G915', 'Keyboard', <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live />, <>
+        {device(st.keyboard, 'keyboard', kbName(st.keyboard), 'Keyboard', <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live />, <>
           <div><dt>Lighting</dt><dd>{st.lights_off ? 'Switched off' : st.phase === 'off' ? 'Asleep' : st.phase === 'dim' ? `${light}, dimmed` : light}</dd></div>
           {bank.gkeys.map((g, i) => <div key={i}><dt>G{i + 1}</dt><dd>{g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}</dd></div>)}
         </>)}
-        {device(st.mouse, 'mouse', 'MX Master 3', 'Mouse', has3d ? null : <Mouse buttons={profile.mouse.buttons} thumb="" pressed={st.pressed} profiles={cfg.profiles} />, <>
+        {device(st.mouse, 'mouse', mouseName(st.mouse), 'Mouse', has3d ? null : <Mouse buttons={profile.mouse.buttons} thumb="" pressed={st.pressed} profiles={cfg.profiles} />, <>
           <div><dt>Pointer</dt><dd>{st.dpi} DPI</dd></div>
           <div><dt>Wheel</dt><dd>{st.ratchet ? (profile.mouse.smartshift ? 'SmartShift' : 'Ratchet') : 'Free spin'}</dd></div>
           <div><dt>Thumb wheel</dt><dd>{thumbName(profile.mouse.thumb)}</dd></div>
@@ -247,7 +256,9 @@ function About({ d, rows }: { d: Device; rows: [string, string][] }) {
   return (
     <Card title="Device" icon={Cpu}>
       <dl className="facts bare">
-        <div><dt>Battery</dt><dd>{!d.connected ? 'Not connected' : b ? (b.charging && b.percent === 0 ? 'Charging' : `${b.percent}%${b.charging ? ', charging' : ''}`) : 'Not reported'}</dd></div>
+        <div><dt>Battery</dt><dd>{!d.connected ? 'Not connected' : b ? (b.charging ? <span className="charging"><BatteryCharging size={15} />{chargeText(b)}</span> : `${b.percent}%`) : 'Not reported'}</dd></div>
+        {d.connected && b && <div><dt>Power</dt><dd>{b.charging ? 'Cable plugged in, charging started' : 'On battery'}</dd></div>}
+        {d.view_only && <div><dt>Support</dt><dd>Recognised, shown only: settings for this device are still being tested</dd></div>}
         <div><dt>Connection</dt><dd>{d.connected ? d.link : 'Asleep or out of range'}</dd></div>
         <div><dt>Firmware</dt><dd>{d.firmware ?? (d.connected ? 'Not reported' : 'Unknown')}</dd></div>
         {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
@@ -272,6 +283,10 @@ function GameTab({ boot, st, profile, editProfile, three }: Ctx & { three: boole
     <>
       <header className="gm-hero" aria-label="Game mode">
         <h2><span>Game</span><span>mode</span></h2>
+        <div className="gm-play">
+          <button className="btn" onClick={() => invoke('game_anim', { on: true }).catch(() => {})} title="Rev, launch and explode: plays on the keyboard"><Play size={14} /> Start animation</button>
+          <button className="btn" onClick={() => invoke('game_anim', { on: false }).catch(() => {})} title="Chequered flag, smoke, lights back: plays on the keyboard"><Play size={14} /> Stop animation</button>
+        </div>
         <div className="gm-meter" aria-label={`${keys.length} of 16 keys`}>{Array.from({ length: 16 }, (_, i) => <i key={i} className={i < keys.length ? 'on' : ''} />)}<b>{keys.length}<small>/16</small></b></div>
       </header>
       {three
@@ -599,8 +614,9 @@ function GesturePad({ a, dir, onDir, profiles }: { a: Extract<Action, { type: 'g
 }
 
 // Mouse camera: the whole mouse from the front, a little to the thumb side, as in Blender.
-const M_MAIN: View = { target: [-0.004, 0.024, -0.012], az: 36, el: 38, dist: 0.42 };
-const M_FRONT: View = { target: [0.002, 0.024, 0.006], az: 14, el: 20, dist: 0.33 };
+const M_MAIN: View = { target: [-0.002, 0.024, -0.008], az: 36, el: 38, dist: 0.31 };
+/** Point and scroll: close up from the thumb (left) side, a little from above; the back runs off the right edge. */
+const M_FRONT: View = { target: [0.0, 0.021, 0.024], az: 82, el: 24, dist: 0.215 };
 const M_TOP: View = { target: [0.002, 0.02, 0.0], az: 180, el: 89, dist: 0.52 };
 /** Callouts sit on the side they are on the mouse: thumb side right, top buttons left. */
 const SIDE: Record<string, 'l' | 'r'> = { middle: 'l', shift: 'l', thumb: 'r', forward: 'r', back: 'r', gesture: 'r', wheel: 'l', pointer: 'l' };
@@ -636,7 +652,11 @@ function MousePage({ boot, cfg, st, profile, edit, editProfile, intent }: Ctx) {
   const settings = (
     <>
       <Card title="Look" icon={Palette}>
-        <Segments wide label="Mouse colour" value={cfg.mouse_color ?? 'auto'} options={[['auto', st.mouse_color ? `Auto (${st.mouse_color === 'graphite' ? 'Graphite' : 'Mid Grey'})` : 'Auto'], ['midgrey', 'Mid Grey'], ['graphite', 'Graphite']]} onChange={v => edit(c => { c.mouse_color = v as Config['mouse_color']; })} />
+        {FINISHES[mouseModelOf(st.mouse.name)].length > 0 && (() => {
+          const list = FINISHES[mouseModelOf(st.mouse.name)], name = (c?: string | null) => list.find(f => f[0] === (c === 'graphite' ? 'graphite' : list[0][0]))?.[1];
+          const value = !cfg.mouse_color || cfg.mouse_color === 'auto' ? 'auto' : cfg.mouse_color === 'graphite' ? 'graphite' : list[0][0];
+          return <Segments wide label="Mouse colour" value={value} options={[['auto', st.mouse_color ? `Auto (${name(st.mouse_color)})` : 'Auto'], ...list]} onChange={v => edit(c => { c.mouse_color = v as Config['mouse_color']; })} />;
+        })()}
         <p className="hint">Auto uses the colour the mouse reports about itself.</p>
       </Card>
       <About d={st.mouse} rows={[['Pointer range', `${st.dpi_range[0]} to ${st.dpi_range[1]} DPI, every ${st.dpi_range[2]}`]]} />
@@ -660,7 +680,7 @@ function MousePage({ boot, cfg, st, profile, edit, editProfile, intent }: Ctx) {
     const titles: Record<string, string> = { wheel: 'Scroll wheel', thumb: 'Thumb wheel', pointer: 'Pointer speed' };
     const g = m.buttons.gesture;
     const gesturing = tab === 'buttons' && sel === 'gesture' && g?.type === 'gesture';
-    const spots: Spot[] = gesturing ? [] : ids.map(id => ({ id, at: ANCHORS[id], side: SIDE[id], title: tab === 'pointer' ? titles[id] : PARTS[id].name, lines: lines[id] }));
+    const spots: Spot[] = gesturing ? [] : ids.map(id => ({ id, at: ANCHORS[id], side: tab === 'pointer' ? 'l' : SIDE[id], title: tab === 'pointer' ? titles[id] : PARTS[id].name, lines: lines[id] }));
     const view = gesturing ? M_TOP : tab === 'pointer' ? M_FRONT : M_MAIN;
     return (
       <div className="detail">

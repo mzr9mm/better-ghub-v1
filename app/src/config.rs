@@ -202,6 +202,8 @@ pub struct Config {
     pub mouse_color: String,
     /// Integrations turned on in Settings; each shows a switch on Home ("eve" = EVE Online events).
     pub integrations: Vec<String>,
+    /// A profile locked by the owner: it stays whatever app is in front, and after a restart.
+    pub lock: Option<String>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -211,7 +213,7 @@ impl Default for Config {
         p.banks[0].gkeys = [keys(&["lctrl", "lshift", "esc"]), Action::Default, keys(&["f3"]), keys(&["f4"]), keys(&["f5"])];
         p.banks[1].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Aurora, ..Default::default() };
         p.banks[2].lighting = Lighting { mode: LightMode::Effect, effect: Effect::Ripple, a: [255, 255, 255], b: [0, 110, 255], ..Default::default() };
-        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p], mouse_color: "auto".into(), integrations: vec!["eve".into()] }
+        Self { theme: "dark".into(), auto_switch: true, start_hidden: false, brightness: 0, sleep: Sleep::default(), presets: vec![], favorites: vec![], profiles: vec![p], mouse_color: "auto".into(), integrations: vec!["eve".into()], lock: None }
     }
 }
 

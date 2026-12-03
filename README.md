@@ -4,7 +4,7 @@
 
 Today it controls the Logitech G915 keyboard and the MX Master 3 mouse without G HUB or Options+. It is built with Rust and Tauri and talks to the devices directly (HID++ 2.0 for Logitech). More devices are added by the people who own them; see [Add your keyboard or mouse](#add-your-keyboard-or-mouse).
 
-![Home: the keyboard and mouse on the desk, with quick settings on the pad](screenshot.png)
+![Home: the keyboard and mouse on the desk](screenshot.png)
 
 | Keyboard | Mouse |
 |---|---|
@@ -21,6 +21,9 @@ Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Gam
 | G915 TKL, G815, G913, other keyboards | Not supported (only USB ids C33E and C541 are opened) |
 | MX Master 3, Unifying receiver or Bluetooth | Tested |
 | MX Master 3 or 3S, Bolt receiver | Receiver is opened and the features are looked up, **never tested** |
+| MX Master 3S | Shown with its own 3D model in Pale Grey or Graphite; driven like the MX Master 3, **never tested** |
+| G604 (Lightspeed or Bluetooth) | Recognised and shown in 3D, **view only**: no settings yet, never tested |
+| Razer DeathStalker Chroma, DeathStalker Essential, DeathStalker V2 / V2 Pro / V2 Pro TKL | Recognised over USB (vendor 1532) and shown in 3D, **view only**: no lighting or keys yet, never tested |
 | Linux, macOS | Not supported |
 
 ## Add your keyboard or mouse
@@ -28,6 +31,14 @@ Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Gam
 Have a keyboard or mouse that is not listed, Logitech or any other brand? You can add it, with an AI coding assistant doing most of the work (Claude Opus 5.5 in Claude Code is recommended). [CONTRIBUTING.md](CONTRIBUTING.md) has the steps, a ready prompt to give the assistant, and the checklist to test it on your device. Fork, add it on a branch, open a pull request; no Git experience needed beyond those three steps. Not ready to do it yourself? [Open an issue](../../issues/new?template=new-device.md) with the device name.
 
 ## Features
+
+**Desk**
+- Home is a 3D desk: the connected keyboard and mouse stand on a felt pad, lit the way the owner balanced it in Blender, through a 50 mm lens.
+- The model switches by itself to the device that is connected (G915 or DeathStalker; MX Master 3, MX Master 3S or G604), in its real finish: MX Master 3 in Mid Grey or Graphite, 3S in Pale Grey or Graphite, read from the mouse or chosen in Settings.
+- Each device's name, link and battery are printed on the pad beside it; pointing at the name or the device makes the text glow and brings the device into the light.
+- Plugging a charging cable in: the cable slides into the device's port and hangs with real weight and wobble (a rope simulation), a green ring runs over the pad, the device's light breathes green, and the device page says "Charging" with the level.
+- The G915's Lightspeed or Bluetooth button lights up for the link in use.
+- The header always holds the desk and each device (with its link and battery), so any page is one click away; each device's sections are tabs under it.
 
 **Keyboard**
 - Per-key colours, painted on a live picture of the keyboard, for each of M1, M2 and M3.
@@ -39,6 +50,7 @@ Have a keyboard or mouse that is not listed, Logitech or any other brand? You ca
 - Idle dimming and switch-off, with an old-TV animation.
 - Onboard memory: read, back up, edit and restore the three stored profiles, preview what each plays, and send your G-key shortcuts and a lighting preset to it.
 - Game mode keys: pick up to 16 keys the keyboard's own game mode button turns off.
+- Game mode animations on the keyboard: starting revs the F row like a rev counter, launches a white-hot streak across the board and explodes out of WASD; stopping waves a chequered flag, clears the smoke and brings the lighting back. Played from the Game mode tab (the physical key is not hooked up yet).
 
 **Mouse**
 - DPI, SmartShift, ratchet or free spin, wheel direction.
@@ -47,7 +59,7 @@ Have a keyboard or mouse that is not listed, Logitech or any other brand? You ca
 
 **Actions** for keys, buttons and gestures: shortcuts, macros, typed text, mouse buttons, open an app, file or link, run a PowerShell command, switch profile or bank, DPI cycle, DPI while held, wheel mode, lights on/off.
 
-**Profiles** that follow the app in front.
+**Profiles** that follow the app in front, or a locked profile (the padlock beside the profile list) that stays whatever app is in front, also after a restart.
 
 **EVE Online lights**: damage, repairs, tackle, jumps and bounties shown on the keyboard. It only reads the game log files EVE writes; nothing is sent to the game, and the ready-made EVE profile has no macros. F1-F8 are marked as modules in the EVE profile only.
 
@@ -76,21 +88,58 @@ The result is `C:\bghub2_target\release\better-ghub.exe` (the GNU linker breaks 
 
 To work on the interface without any hardware, run `npm run dev` in `app/ui`.
 
+## Testing
+
+**Rust** (in `app/`): `cargo test --lib` runs the unit tests: HID++ packets, lighting frames and packets, the game mode animations (every frame covers every key and ends on the lighting), onboard memory encode/decode, config upgrades and more.
+
+To look at the game mode animations as a contact sheet without a keyboard:
+
+```bash
+SHEET=game_sheet.ppm cargo test --release --lib game_sheet -- --ignored
+```
+
+**On hardware**: `cargo run --release --bin bghub-cli -- info` (also `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints the raw HID++ traffic. The app's own log, `%APPDATA%\Better G-Hub\log.txt`, records each step (connections, links, profile switches, charging started or stopped, game mode animations).
+
+**Interface on fixture data** (`npm run dev` in `app/ui`, then open `http://localhost:1430`): the address can pick the devices and their state.
+
+| Query | Effect |
+|---|---|
+| `?mouse=MX Master 3S` / `G604` | Which mouse is connected |
+| `?kb=Razer DeathStalker Chroma` | Which keyboard is connected |
+| `?link=usb` / `Bluetooth` | Keyboard link |
+| `?charge=mouse,kb` | Devices start charging |
+| `?placeholder` | Stand-in models, as for a device without its own |
+
+In the browser console `window.__dev({ mouse: { battery: { percent: 50, charging: true, detail: '' } } })` changes the state live, for example to watch the cable plug in and the charge ring.
+
+## 3D models
+
+| Device | Model | In this repository |
+|---|---|---|
+| G915 | Built by us in Blender (`3d/work/13_g915_v2.py`) | No (generated into `app/ui/public/models/`) |
+| MX Master 3 and 3S | One downloaded 3S model for both, with metal wheels and the official finishes as textures | No: licence of the download unknown |
+| G604 | Downloaded model | No |
+| DeathStalker Chroma | Rebuilt by us from Razer's layout drawing (460 x 214 x 16.5 mm), with the download's wrist rest texture | No |
+
+`app/ui/public/models/` and the `3d/` work folder are kept out of git. Without them the app shows stand-ins: a keyboard built from its layout and a simple mouse shape, with the same lighting, clicks and labels. The Blender scripts that make and export the models are described in `3d/README.md` on the maintainer's machine.
+
 ## Layout
 
 | File | Role |
 |---|---|
 | `app/src/hid.rs` | Windows HID access |
 | `app/src/hidpp.rs` | HID++ 2.0 requests and events |
-| `app/src/g915.rs`, `mx3.rs` | Device drivers |
+| `app/src/g915.rs`, `mx3.rs` | Device drivers; `mx3.rs` also names view-only mice (G604) |
 | `app/src/onboard.rs` | G915 profile memory: decode, encode, verified write |
 | `app/src/lighting.rs` | Effects, presets, sleep animations, packets |
 | `app/src/actions.rs`, `hooks.rs` | Output actions, keyboard hook |
 | `app/src/eve.rs` | EVE Online event lights, read from the game's own log files; sends nothing |
-| `app/src/engine.rs` | Threads and state |
+| `app/src/engine.rs` | Threads and state; recognises Razer keyboards (view only) |
 | `app/src/main.rs` | Tauri shell |
 | `app/src/bin/cli.rs` | Hardware test tool (`info`, `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints raw traffic |
 | `app/ui` | Interface; `npm run dev` runs it in a browser on fixture data |
+| `app/ui/src/Stage3D.tsx` | The 3D desk: models, lights, cameras, labels, charge effects |
+| `app/ui/src/Cable.ts` | Charging cable: rope simulation, plug-in animation |
 
 ## Facts measured on this hardware
 

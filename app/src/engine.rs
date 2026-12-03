@@ -32,6 +32,8 @@ pub struct DeviceState {
     pub link: String,
     pub battery: Option<Battery>,
     pub firmware: Option<String>,
+    /// Recognised and shown, but the app cannot set it up yet (devices still being tested).
+    pub view_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +64,18 @@ pub struct State {
 
 enum In { Kb(PpEvent), Ms(PpEvent) }
 
+/// Razer DeathStalker keyboards by USB product id (shown, not driven yet).
+fn razer_keyboard(pid: u16) -> Option<&'static str> {
+    Some(match pid {
+        0x0204 => "Razer DeathStalker Chroma",
+        0x0118 => "Razer DeathStalker Essential",
+        0x0295 => "Razer DeathStalker V2",
+        0x0290 | 0x0292 => "Razer DeathStalker V2 Pro",
+        0x0296 | 0x0298 => "Razer DeathStalker V2 Pro TKL",
+        _ => return None,
+    })
+}
+
 #[derive(Default)]
 struct Mr { armed: bool, target: Option<(String, u8, usize)> }
 
@@ -73,6 +87,8 @@ pub struct Engine {
     pub version: AtomicU64,
     pub cfg_version: AtomicU64,
     manual: Mutex<Option<String>>,
+    /// A game mode animation asked for: true = on, false = off.
+    game_anim: Mutex<Option<bool>>,
     runner: Runner,
     hook: Arc<Hook>,
     frame: Mutex<Frame>,
@@ -100,13 +116,15 @@ pub struct Engine {
     turn: Mutex<(Instant, i16)>,
     /// Direction, last movement, steps seen against it.
     thumb_dir: Mutex<(i32, Instant, u32)>,
+    /// Links already asked for a view-only mouse, with what answered.
+    seen_ms: Mutex<Vec<(u16, Option<&'static str>)>>,
 }
 
 impl Engine {
     pub fn start(cfg: Config) -> Arc<Self> {
         let (tx, rx) = unbounded();
         let (ktx, krx) = unbounded();
-        let first = cfg.profiles[0].id.clone();
+        let first = cfg.lock.clone().filter(|l| cfg.profiles.iter().any(|p| p.id == *l)).unwrap_or_else(|| cfg.profiles[0].id.clone());
         let e = Arc::new(Self {
             st: Mutex::new(State {
                 keyboard: Default::default(),
@@ -115,8 +133,8 @@ impl Engine {
                 bank: 0,
                 exe: String::new(),
                 phase: Phase::Awake,
-                dpi: cfg.profiles[0].mouse.dpi,
-                ratchet: cfg.profiles[0].mouse.ratchet,
+                dpi: cfg.profile(&first).mouse.dpi,
+                ratchet: cfg.profile(&first).mouse.ratchet,
                 lights_off: false,
                 hands_off: false,
                 recording: false,
@@ -135,6 +153,7 @@ impl Engine {
             version: AtomicU64::new(1),
             cfg_version: AtomicU64::new(1),
             manual: Mutex::new(None),
+            game_anim: Mutex::new(None),
             runner: Runner::default(),
             hook: hooks::start(ktx),
             frame: Mutex::new(lighting::black()),
@@ -155,6 +174,7 @@ impl Engine {
             mr: Mutex::new(Mr::default()),
             turn: Mutex::new((Instant::now(), 0)),
             thumb_dir: Mutex::new((0, Instant::now(), 0)),
+            seen_ms: Mutex::new(vec![]),
         });
         e.refresh_remaps();
         let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| { let _ = std::thread::Builder::new().name(name.into()).spawn(f); };
@@ -238,9 +258,22 @@ impl Engine {
     pub fn choose_profile(&self, id: &str) {
         if !self.cfg.read().unwrap().profiles.iter().any(|p| p.id == id) { return; }
         *self.manual.lock().unwrap() = Some(id.into());
+        // Locked: the lock moves to the profile picked, so the choice survives app switches and restarts.
+        let locked = { let mut c = self.cfg.write().unwrap(); if c.lock.is_some() && c.lock.as_deref() != Some(id) { c.lock = Some(id.into()); Some(c.clone()) } else { None } };
+        if let Some(c) = locked { self.cfg_version.fetch_add(1, SeqCst); let _ = config::save(&c); }
         self.activate(id);
         self.log(format!("Profile: {id}"));
     }
+
+    /// A new battery reading; a change between charging and not is logged.
+    fn set_battery(&self, kb: bool, b: Battery) {
+        let was = { let s = self.st.lock().unwrap(); (if kb { &s.keyboard } else { &s.mouse }).battery.as_ref().map(|x| x.charging) };
+        if was.is_some_and(|w| w != b.charging) { self.log(format!("{}: {} ({}%)", if kb { "Keyboard" } else { "Mouse" }, if b.charging { "charging started" } else { "on battery" }, b.percent)); }
+        self.update(|s| if kb { s.keyboard.battery = Some(b) } else { s.mouse.battery = Some(b) });
+    }
+
+    /// Plays the game mode animation on the keyboard (on or off).
+    pub fn game_anim(&self, on: bool) { *self.game_anim.lock().unwrap() = Some(on); self.log(format!("Game mode animation: {}", if on { "on" } else { "off" })); }
 
     pub fn set_bank(&self, b: u8) {
         self.update(|s| s.bank = b.min(2));
@@ -419,15 +452,35 @@ impl Engine {
                 }
             }
 
-            if batt.elapsed() > Duration::from_secs(60) {
+            // Often enough that plugging a cable in shows within seconds (the charge animation).
+            if batt.elapsed() > Duration::from_secs(5) {
                 batt = Instant::now();
-                if let Some(b) = self.keyboard().and_then(|k| k.battery()) { self.update(|s| s.keyboard.battery = Some(b)); }
-                if let Some(b) = self.mouse().and_then(|m| m.battery()) { self.update(|s| s.mouse.battery = Some(b)); }
+                if let Some(b) = self.keyboard().and_then(|k| k.battery()) { self.set_battery(true, b); }
+                if let Some(b) = self.mouse().and_then(|m| m.battery()) { self.set_battery(false, b); }
             }
         }
     }
 
     fn scan_keyboard(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool, bt: &[u16], not_kb: &mut Vec<u16>) {
+        self.scan_keyboard_g915(chans, here, bt, not_kb);
+        if self.keyboard().is_some() { return; }
+        // No G915: show a recognised keyboard we cannot drive yet.
+        let razer = hid::list_paths_where(hid::is_razer).iter().filter_map(|p| hid::pid_of(p)).find_map(razer_keyboard);
+        let s = self.state();
+        match razer {
+            Some(name) if !(s.keyboard.connected && s.keyboard.name == name) => {
+                self.log(format!("Keyboard seen: {name} (view only)"));
+                self.update(|s| s.keyboard = DeviceState { connected: true, name: name.into(), link: "USB cable".into(), battery: None, firmware: None, view_only: true });
+            }
+            None if s.keyboard.view_only && s.keyboard.connected => {
+                self.log("Keyboard disconnected");
+                self.update(|s| s.keyboard = DeviceState::default());
+            }
+            _ => {}
+        }
+    }
+
+    fn scan_keyboard_g915(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool, bt: &[u16], not_kb: &mut Vec<u16>) {
         if let Some(k) = self.keyboard() {
             let upgrade = !k.wired && here(g915::PID_WIRED);
             if k.ch.alive() && here(k.ch.pid) && !upgrade { return; }
@@ -460,7 +513,7 @@ impl Engine {
             let link = k.link_name();
             self.log(format!("Keyboard link: {link}"));
             *self.kb.write().unwrap() = Some(k);
-            self.update(|s| s.keyboard = DeviceState { connected: true, name: "G915".into(), link: link.into(), battery: b, firmware: fw });
+            self.update(|s| s.keyboard = DeviceState { connected: true, name: "G915".into(), link: link.into(), battery: b, firmware: fw, view_only: false });
             self.kb_ready.store(false, SeqCst);
             self.kb_init.store(true, SeqCst);
             return;
@@ -468,6 +521,36 @@ impl Engine {
     }
 
     fn scan_mouse(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool, bt: &[u16], not_ms: &mut Vec<u16>) {
+        self.scan_mouse_mx(chans, here, bt, not_ms);
+        if self.mouse().is_some() { return; }
+        // No MX Master: a recognised mouse we cannot drive yet, by the name it gives. Each link is
+        // asked once while it stays present.
+        let s = self.state();
+        let mut seen = self.seen_ms.lock().unwrap();
+        if s.mouse.view_only && s.mouse.connected {
+            let pid = seen.iter().find(|x| x.1.is_some()).map(|x| x.0);
+            if pid.is_some_and(here) { return; }
+            self.log("Mouse disconnected");
+            self.update(|s| s.mouse = DeviceState::default());
+        }
+        seen.retain(|x| here(x.0));
+        let kb_pid = self.keyboard().map(|k| k.ch.pid);
+        for pid in mx3::OTHER_PIDS.iter().copied().chain(mx3::PIDS.iter().copied()).chain(bt.iter().copied()) {
+            if !here(pid) || Some(pid) == kb_pid || seen.iter().any(|x| x.0 == pid) { continue; }
+            let Some(ch) = self.open(chans, pid, true) else { continue };
+            let devs: Vec<u8> = if hid::is_bluetooth(pid) { vec![0xFF] } else { (1..=6).collect() };
+            let name = devs.into_iter().filter(|&d| ch.ping(d)).find_map(|d| ch.name(d).and_then(|n| mx3::view_only(&n)));
+            seen.push((pid, name));
+            if let Some(n) = name {
+                let link = if hid::is_bluetooth(pid) { "Bluetooth" } else { "Lightspeed" };
+                self.log(format!("Mouse seen: {n} over {link} ({pid:04X}, view only)"));
+                self.update(|s| { s.mouse = DeviceState { connected: true, name: n.into(), link: link.into(), battery: None, firmware: None, view_only: true }; s.mouse_color = None; });
+                return;
+            }
+        }
+    }
+
+    fn scan_mouse_mx(&self, chans: &mut HashMap<u16, Arc<Channel>>, here: &dyn Fn(u16) -> bool, bt: &[u16], not_ms: &mut Vec<u16>) {
         if let Some(m) = self.mouse() {
             if m.ch.alive() && here(m.ch.pid) { return; }
             *self.ms.write().unwrap() = None;
@@ -501,7 +584,7 @@ impl Engine {
             *self.ms.write().unwrap() = Some(m);
             let color = model.and_then(|(_, ext)| mx3::finish(ext));
             self.log(format!("Mouse model: {}", model.map_or("unknown".into(), |(id, ext)| format!("{id:04X}, extended id {ext}, {}", color.unwrap_or("finish not known")))));
-            self.update(|s| { s.mouse = DeviceState { connected: true, name, link: link.into(), battery: b, firmware: fw }; s.dpi_range = range; s.mouse_color = color.map(Into::into); });
+            self.update(|s| { s.mouse = DeviceState { connected: true, name, link: link.into(), battery: b, firmware: fw, view_only: false }; s.dpi_range = range; s.mouse_color = color.map(Into::into); });
             self.ms_apply.store(true, SeqCst);
             return;
         }
@@ -581,7 +664,7 @@ impl Engine {
                         if let Some(b) = (0..3u8).find(|b| data[0] >> b & 1 == 1) { self.log(format!("M{} pressed", b + 1)); self.set_bank(b); }
                     }
                     (Some(g915::F_MR), 0) => if data[0] & 1 == 1 { self.log("MR pressed"); self.on_mr() },
-                    (Some(g915::F_VOLTAGE), 0) => { let b = G915::decode_battery(&data); self.update(|s| s.keyboard.battery = Some(b)); }
+                    (Some(g915::F_VOLTAGE), 0) => { let b = G915::decode_battery(&data); self.set_battery(true, b); }
                     (Some(g915::F_STATUS), 0) => { self.log("Keyboard restarted"); self.kb_init.store(true, SeqCst); }
                     (Some(g915::F_BRIGHT), 0) => {
                         let v = data[1].min(100);
@@ -688,7 +771,7 @@ impl Engine {
                             self.run_effect(e);
                         }
                     }
-                    (Some(mx3::F_BATTERY), 0) => { let b = Mx3::decode_battery(&data); self.update(|s| s.mouse.battery = Some(b)); }
+                    (Some(mx3::F_BATTERY), 0) => { let b = Mx3::decode_battery(&data); self.set_battery(false, b); }
                     (Some(mx3::F_STATUS), 0) => { self.log("Mouse woke up"); self.ms_apply.store(true, SeqCst); }
                     _ => {}
                 }
@@ -786,6 +869,11 @@ impl Engine {
             let changed = exe != last;
             if changed { last = exe.clone(); self.update(|s| s.exe = exe.clone()); }
             let c = self.cfg.read().unwrap();
+            if let Some(id) = c.lock.clone().filter(|l| c.profiles.iter().any(|p| p.id == *l)) {
+                drop(c);
+                if id != self.st.lock().unwrap().profile { self.log(format!("Profile locked: {id}")); self.activate(&id); }
+                continue;
+            }
             if !c.auto_switch { continue; }
             let manual = self.manual.lock().unwrap().clone().filter(|m| c.profiles.iter().any(|p| p.id == *m));
             // A manual choice made while a linked app is in front holds until another app comes forward.
@@ -812,7 +900,7 @@ impl Engine {
     }
 
     fn lights(self: Arc<Self>) {
-        enum Anim { Crt, Glow, Fade }
+        enum Anim { Crt, Glow, Fade, GameOn, GameOff }
         let t0 = Instant::now();
         let s0 = self.state();
         let mut phase = Phase::Awake;
@@ -876,6 +964,9 @@ impl Engine {
                 phase = next;
                 self.update(|s| s.phase = next);
             }
+            if let Some(on) = self.game_anim.lock().unwrap().take() {
+                if phase != Phase::Off && !s.lights_off { anim = Some(if on { (Anim::GameOn, tick, 2.0, shown.clone()) } else { (Anim::GameOff, tick, 1.6, shown.clone()) }); }
+            }
             let dark = s.lights_off;
             if dark != was_off && anim.is_none() && phase != Phase::Off {
                 anim = Some(if dark { (Anim::Fade, tick, 0.5, shown.clone()) } else { (Anim::Glow, tick, 0.7, shown.clone()) });
@@ -892,7 +983,7 @@ impl Engine {
                 Some((kind, at, dur, from)) => {
                     let p = (at.elapsed().as_secs_f32() / dur).min(1.0);
                     done = p >= 1.0;
-                    match kind { Anim::Crt => lighting::crt_off(p, from), Anim::Glow => lighting::glow_on(p, &lit), Anim::Fade => lighting::fade(p, from, &lit) }
+                    match kind { Anim::Crt => lighting::crt_off(p, from), Anim::Glow => lighting::glow_on(p, &lit), Anim::Fade => lighting::fade(p, from, &lit), Anim::GameOn => lighting::game_on(p, &lit), Anim::GameOff => lighting::game_off(p, from, &lit) }
                 }
                 None => lit,
             };

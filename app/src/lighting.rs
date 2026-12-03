@@ -334,6 +334,81 @@ pub fn glow_on(p: f32, base: &Frame) -> Frame {
         .collect()
 }
 
+/// Game mode on, about 2 s: the engine revs up the F row like a rev counter, launches in a white-hot
+/// streak across the board, and the finish explodes out of WASD before settling into the lighting.
+pub fn game_on(p: f32, base: &Frame) -> Frame {
+    let (wx, wy) = (4.4, 4.2); // WASD
+    KEYS.iter()
+        .zip(base)
+        .enumerate()
+        .map(|(i, (k, &c))| {
+            let (cx, cy) = (k.x + k.w / 2.0, k.y + k.h / 2.0);
+            let row = (cy.max(0.0) as u32).min(7);
+            if p < 0.3 {
+                // Rev counter: the top two rows fill left to right, green to red, with a gear-shift dip.
+                let t = p / 0.3;
+                let rev = if t < 0.55 { smooth(t / 0.55) * 0.75 } else if t < 0.65 { 0.75 - (t - 0.55) * 3.0 } else { 0.45 + smooth((t - 0.65) / 0.35) * 0.6 };
+                let idle = 0.10 + 0.08 * ((p * 90.0).sin() * 0.5 + 0.5);
+                if cy < 2.2 {
+                    let f = cx / 24.0;
+                    let col = if f < 0.5 { mix([0, 255, 60], [255, 210, 0], f * 2.0) } else { mix([255, 210, 0], [255, 20, 0], (f - 0.5) * 2.0) };
+                    if f <= rev { col } else { scale([255, 30, 0], idle * 0.6) }
+                } else {
+                    scale([255, 25, 0], idle)
+                }
+            } else if p < 0.55 {
+                // Launch: a jagged white-hot front tears left to right, a fire trail behind it.
+                let t = (p - 0.3) / 0.25;
+                let front = -3.0 + 32.0 * t + (hash(row * 7 + 3) - 0.5) * 3.0;
+                let d = front - cx;
+                if d < 0.0 { [0; 3] } else if d < 0.8 { [255, 245, 225] } else if d < 3.5 { mix([255, 200, 60], [255, 70, 0], (d - 0.8) / 2.7) } else { scale([255, 30, 0], (1.0 - (d - 3.5) / 8.0).max(0.0) * 0.8) }
+            } else {
+                // Explosion from WASD: a flash, a ring of fire running out, sparks, then the game lighting.
+                let t = (p - 0.55) / 0.45;
+                let d = (((cx - wx) / 1.0).powi(2) + ((cy - wy) / 0.8).powi(2)).sqrt();
+                let r = 26.0 * t.powf(0.6);
+                let ring = (1.0 - (d - r).abs() / 3.2).max(0.0);
+                let inside = if d < r { (1.0 - t * 0.8).max(0.0) } else { 0.0 };
+                let flick = hash(i as u32 * 13 + (p * 40.0) as u32);
+                let ember = if flick > 0.6 { mix([255, 70, 0], [255, 230, 90], (flick - 0.6) * 2.5) } else { mix([200, 20, 0], [90, 5, 0], flick) };
+                let mut fx = mix(scale(ember, inside), mix([255, 120, 0], [255, 250, 200], ring), ring);
+                if t < 0.12 { fx = mix(fx, [255, 255, 255], (1.0 - t / 0.12) * (1.0 - d / 10.0).max(0.0)); }
+                mix(fx, c, smooth((t - 0.6) / 0.4))
+            }
+        })
+        .collect()
+}
+
+/// Game mode off, about 1.6 s: a chequered flag waves across the board, the smoke clears to dark,
+/// and the lighting comes back.
+pub fn game_off(p: f32, from: &Frame, base: &Frame) -> Frame {
+    KEYS.iter()
+        .zip(from.iter().zip(base))
+        .map(|(k, (&a, &c))| {
+            let (cx, cy) = (k.x + k.w / 2.0, k.y + k.h / 2.0);
+            if p < 0.55 {
+                let t = p / 0.55;
+                // The flag sweeps in from the right and ripples.
+                let edge = 26.0 - 30.0 * smooth(t * 1.3);
+                if cx < edge { return scale(a, 0.25 + 0.75 * (1.0 - t)); }
+                let wave = ((cx * 0.45) - p * 28.0).sin() * 0.7;
+                let cell = ((cx / 1.6).floor() as i32 + ((cy + wave) / 1.3).floor() as i32).rem_euclid(2);
+                let shade = 0.55 + 0.45 * ((cx * 0.45) - p * 28.0).cos();
+                if cell == 0 { scale([255, 255, 255], shade) } else { [0; 3] }
+            } else if p < 0.75 {
+                // Smoke: grey clearing from the left.
+                let t = (p - 0.55) / 0.2;
+                let s = (1.0 - t) * (0.25 + 0.2 * hash((cx * 3.0) as u32 + (cy * 31.0) as u32));
+                scale([200, 205, 215], s)
+            } else {
+                let t = (p - 0.75) / 0.25;
+                let d = ((cx - 12.0) / 14.0).abs();
+                scale(c, smooth(t * 1.5 - d * 0.5))
+            }
+        })
+        .collect()
+}
+
 pub fn fade(p: f32, from: &Frame, to: &Frame) -> Frame {
     from.iter().zip(to).map(|(a, b)| mix(*a, *b, smooth(p))).collect()
 }
@@ -473,6 +548,43 @@ pub fn packets(cur: &[Option<Rgb>], next: &Frame) -> Vec<(u8, [u8; 16])> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_animations_cover_every_key() {
+        let base: Frame = KEYS.iter().map(|_| [10, 200, 120]).collect();
+        for i in 0..=40 {
+            let p = i as f32 / 40.0;
+            assert_eq!(game_on(p, &base).len(), KEYS.len());
+            assert_eq!(game_off(p, &base, &base).len(), KEYS.len());
+        }
+        assert_eq!(game_on(1.0, &base), base);
+        assert_eq!(game_off(1.0, &base, &base), base);
+    }
+
+    /// Draws both game animations as a contact sheet (PPM) to look at: `cargo test game_sheet -- --ignored`.
+    #[test]
+    #[ignore]
+    fn game_sheet() {
+        let base: Frame = KEYS.iter().map(|k| if matches!(k.id, "w" | "a" | "s" | "d") { [255, 40, 20] } else { [0, 160, 255] }).collect();
+        let (sc, fw, fh, cols) = (14.0f32, 350usize, 120usize, 4usize);
+        let frames: Vec<Frame> = (0..12).map(|i| game_on(i as f32 / 11.0, &base)).chain((0..8).map(|i| game_off(i as f32 / 7.0, &base, &base))).collect();
+        let rows = frames.len().div_ceil(cols);
+        let (w, h) = (fw * cols, fh * rows);
+        let mut img = vec![20u8; w * h * 3];
+        for (n, f) in frames.iter().enumerate() {
+            let (ox, oy) = ((n % cols) * fw + 5, (n / cols) * fh + 8);
+            for (k, c) in KEYS.iter().zip(f) {
+                let (x0, y0) = (ox + ((k.x + 0.2) * sc) as usize, oy + ((k.y + 0.3) * sc) as usize);
+                for y in y0..y0 + ((k.h * sc) as usize).saturating_sub(2) { for x in x0..x0 + ((k.w * sc) as usize).saturating_sub(2) {
+                    if x < w && y < h { img[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(c); }
+                } }
+            }
+        }
+        let out = std::env::var("SHEET").unwrap_or("game_sheet.ppm".into());
+        let mut b = format!("P6 {w} {h} 255
+").into_bytes(); b.extend(img);
+        std::fs::write(out, b).unwrap();
+    }
+
     use super::*;
     #[test]
     fn unchanged_frame_sends_nothing() {

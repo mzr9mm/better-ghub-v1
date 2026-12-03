@@ -6,12 +6,19 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub const PIDS: &[u16] = &[0xC52B, 0xC548];
+/// LIGHTSPEED receivers: asked only for a mouse's name.
+pub const OTHER_PIDS: &[u16] = &[0xC539, 0xC53A, 0xC53F, 0xC547];
+
+/// Mice the app recognises by name and shows, but cannot set up yet.
+pub fn view_only(name: &str) -> Option<&'static str> {
+    name.contains("G604").then_some("G604")
+}
 
 /// Colour of an MX Master 3 from its extended model id. Only ids seen on real mice are listed;
 /// anything else is left to the setting in the app.
 pub fn finish(ext: u8) -> Option<&'static str> {
     match ext {
-        2 => Some("midgrey"), // seen on a Mid Grey MX Master 3, 2 Dec 2026
+        2 => Some("midgrey"), // seen on a Mid Grey MX Master 3, 2 Dec 2026 (the light finish: Pale Grey on a 3S)
         _ => None,
     }
 }

@@ -7,6 +7,14 @@ const st: AppState = {
   keyboard: { connected: true, name: 'G915', link: 'Lightspeed', battery: { percent: 97, charging: false, detail: '4.16 V' } }, mouse: { connected: true, name: 'MX Master 3', link: 'Unifying', battery: { percent: 50, charging: false, detail: '' } },
   profile: 'default', bank: 0, exe: 'chrome.exe', phase: 'awake', dpi: 1300, ratchet: true, lights_off: false, hands_off: false, recording: false, ghub: false, options: false, fps: 0, notice: '', notice_id: 0, pressed: [], dpi_range: [200, 4000, 50],
 };
+// Design checks: ?mouse=MX Master 3S&kb=Razer DeathStalker Chroma&link=Bluetooth&charge=mouse,kb
+// and window.__dev({ mouse: { battery: { percent: 50, charging: true, detail: '' } } }) to change state live.
+const q = new URLSearchParams(location.search);
+if (q.get('mouse')) st.mouse.name = q.get('mouse')!;
+if (q.get('kb')) { st.keyboard.name = q.get('kb')!; if (/DeathStalker/i.test(st.keyboard.name)) { st.keyboard.link = 'USB cable'; st.keyboard.battery = null; st.keyboard.view_only = true; } }
+if (q.get('link')) st.keyboard.link = q.get('link')!;
+for (const w of (q.get('charge') ?? '').split(',')) { const dv = w === 'mouse' ? st.mouse : w === 'kb' ? st.keyboard : null; if (dv?.battery) dv.battery.charging = true; }
+(window as any).__dev = (patch: any) => { for (const k of ['mouse', 'keyboard'] as const) if (patch[k]) st[k] = { ...st[k], ...patch[k] }; emit('state', { ...st }); };
 const frame = () => emit('frame', d.layout.flatMap((k: any) => d.config.profiles[0].banks[0].lighting.keys[k.id]));
 export function listen(e: string, cb: (p: unknown) => void) { (subs[e] ??= []).push(cb); if (e === 'frame') setTimeout(frame, 50); return () => {}; }
 const slot = (i: number) => ({ index: i, enabled: true, valid: true, gkeys: [{ modifiers: 3, usage: 0x29 }, null, { modifiers: 0, usage: 60 }, { modifiers: 0, usage: 61 }, { modifiers: 0, usage: 62 }], light: { effect: 12, name: 'Custom per-key map', color: [0, 0, 0], period_ms: 0, intensity: 100 }, logo: { effect: 3, name: 'Colour cycle', color: [0, 0, 0], period_ms: 2100, intensity: 100 }, dim_secs: 120, off_secs: 120 });

@@ -39,6 +39,16 @@ pub fn is_bluetooth(pid: u16) -> bool {
 
 /// Paths of every present Logitech HID interface. Does not open the devices, so it is cheap to poll.
 pub fn list_paths() -> Vec<String> {
+    list_paths_where(is_logitech)
+}
+
+/// Razer's USB vendor id.
+pub fn is_razer(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("vid_1532")
+}
+
+/// Paths of every present HID interface whose path passes `keep`.
+pub fn list_paths_where(keep: fn(&str) -> bool) -> Vec<String> {
     let mut out = Vec::new();
     unsafe {
         let guid = HidD_GetHidGuid();
@@ -66,7 +76,7 @@ pub fn list_paths() -> Vec<String> {
             let wide = std::slice::from_raw_parts((buf.as_ptr() as *const u8).add(off) as *const u16, (buf.len() * 4 - off) / 2);
             let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
             let path = String::from_utf16_lossy(&wide[..len]);
-            if is_logitech(&path) {
+            if keep(&path) {
                 out.push(path);
             }
         }
