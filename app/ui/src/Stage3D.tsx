@@ -18,7 +18,7 @@ import { Cable } from './Cable';
 export type MouseColor = 'midgrey' | 'graphite' | 'palegrey';
 /** Which 3D model stands for the connected device. The MX Master 3 uses the 3S model (same shell). */
 export type MouseModel = 'mx3' | 'mx3s' | 'g604';
-export type KbModel = 'g915' | 'deathstalker';
+export type KbModel = 'g915' | 'deathstalker' | 'mxkeys' | 'mxmini';
 /** The two official finishes of each mouse, light one first. */
 export const FINISHES: Record<MouseModel, [MouseColor, string][]> = {
   mx3: [['midgrey', 'Mid Grey'], ['graphite', 'Graphite']],
@@ -26,7 +26,7 @@ export const FINISHES: Record<MouseModel, [MouseColor, string][]> = {
   g604: [],
 };
 export const mouseModelOf = (name: string): MouseModel => /G604/i.test(name) ? 'g604' : /3S/i.test(name) ? 'mx3s' : 'mx3';
-export const kbModelOf = (name: string): KbModel => /DeathStalker/i.test(name) ? 'deathstalker' : 'g915';
+export const kbModelOf = (name: string): KbModel => /DeathStalker/i.test(name) ? 'deathstalker' : /MX Keys Mini/i.test(name) ? 'mxmini' : /MX Keys/i.test(name) ? 'mxkeys' : 'g915';
 /** Devices with a charging (or data) port, and where it is: model space, pointing out of the port. */
 const PORTS: Partial<Record<MouseModel | KbModel, { at: V3 | 'node'; dir: V3 }>> = {
   mx3: { at: [0, 0.0105, 0.0616], dir: [0, 0, 1] },
@@ -48,9 +48,12 @@ const KB_TOP = MAT_T + 0.0195;      // top of the caps
 // Placement as the owner set it in Blender (3d/work-new/desk_scene.blend, 3 Dec 2026).
 /** Keyboard placement: square to the desk; keyboard and mouse together centred on the pad (owner, 3 Dec). */
 const KB_AT: V3 = [0.0018, MAT_T - 0.0008, 0.072];
-/** Mouse placement: right of the keyboard, turned to face away from the user, toed in 7 degrees. */
-const MOUSE_AT: V3 = [0.393, MAT_T, 0.0693];
-const MOUSE_TURN = 180 - 7;
+/** Mouse placement: right of the keyboard, turned to face away from the user, toed in 30 degrees. */
+const MOUSE_AT: V3 = [0.3401, MAT_T, -0.002];
+/** Where the mouse body sits (the 3S model's root is offset from its shell), as in the pictures. */
+export const MOUSE_MID: V3 = [0.3632, MAT_T, 0.0743];
+/** Moved by the owner in desk_scene_v2.blend (3 Dec): Blender (0.3401, 0.0020), turned 150.07 degrees. */
+const MOUSE_TURN = 150.074;
 const rad = THREE.MathUtils.degToRad;
 /** Spot strength over each connected device (candela). */
 const SPOT = { kb: 1.6, mouse: 1.8 };
@@ -74,6 +77,8 @@ export function mouseView(v: View): View { return { target: mousePoint(v.target)
 
 export interface Scene {
   view: View; spots?: Spot[]; selected?: string; idle?: boolean;
+  /** The pre-rendered picture for this view (StageImg): home, kb_light, kb_full, kb_remap, kb_g, mouse_main, mouse_front, mouse_top. */
+  shot?: string;
   /** A soft spot over each connected device (on unless false). */
   lit?: boolean;
   /** Lines printed on the pad, bottom right. */
@@ -104,6 +109,7 @@ const store = {
   sub(f: () => void) { subs.add(f); return () => { subs.delete(f); }; },
   get: () => slot,
 };
+export const stageStore = store;
 
 /** Where a page wants the desk. Renders an empty box the desk is drawn over. */
 export function StageSlot({ className, children, ...scene }: Scene & { className?: string; children?: ReactNode }) {
@@ -116,7 +122,7 @@ export function StageSlot({ className, children, ...scene }: Scene & { className
 // ---- assets ------------------------------------------------------------------------------------
 
 const MOUSE_FILE: Record<MouseModel, string> = { mx3: 'models/mx-master-3s/mx-master-3s.glb', mx3s: 'models/mx-master-3s/mx-master-3s.glb', g604: 'models/g604/g604.glb' };
-const KB_FILE: Record<KbModel, string> = { g915: 'models/g915/g915.glb', deathstalker: 'models/deathstalker/deathstalker.glb' };
+const KB_FILE: Partial<Record<KbModel, string>> = { g915: 'models/g915/g915.glb', deathstalker: 'models/deathstalker/deathstalker.glb' };
 /** Dev only: ?placeholder shows the stand-in models, as for a device without its own. */
 const forcePlaceholder = import.meta.env.DEV && location.search.includes('placeholder');
 const glbs = new Map<string, Promise<THREE.Group | null>>();
@@ -126,15 +132,19 @@ function loadGlb(url: string) {
   return p;
 }
 const loadMouse = (m: MouseModel) => loadGlb(MOUSE_FILE[m]);
-const loadKb = (m: KbModel) => loadGlb(KB_FILE[m]);
+const loadKb = (m: KbModel) => (KB_FILE[m] ? loadGlb(KB_FILE[m]!) : Promise.resolve(null));
 /** Which 3D models are there; null while finding out. */
 export function useModels() {
   const [m, set] = useState<{ mouse: boolean | null; keyboard: boolean | null }>({ mouse: null, keyboard: null });
   useEffect(() => {
     let live = true;
+    fetch('plates/plates_geo.json').then(r => r.ok).catch(() => false).then(ok => {
+      if (!live) return;
+      if (ok) { set({ mouse: true, keyboard: true }); return; }
     loadMouse('mx3').then(a => live && set(s => ({ ...s, mouse: !!a })));
     // A keyboard without its own model gets the stand-in built from its layout, so it is always 3D.
     loadKb('g915').then(() => live && set(s => ({ ...s, keyboard: true })));
+    });
     return () => { live = false; };
   }, []);
   return m;
@@ -391,7 +401,7 @@ export function Stage3D(props: Props) {
       l.position.set(...at); l.target.position.set(...aim); world.add(l, l.target); return l;
     };
     // Aimed where the owner aimed them, moved with the devices when they were centred on the pad.
-    const kbSpot = spot([-1.16, 0.85, 0.15], [0.0439, 0, 0.0945], 17), mouseSpot = spot([-0.815, 0.85, 0.185], [0.3889, 0, 0.1295], 6);
+    const kbSpot = spot([-1.16, 0.85, 0.15], [0.0439, 0, 0.0945], 17), mouseSpot = spot([-0.815, 0.85, 0.185], [0.336, 0, 0.0582], 6);
     const shadowTex = canvasTex(128, 128, g => { const r = g.createRadialGradient(64, 64, 4, 64, 64, 64); r.addColorStop(0, 'rgba(0,0,0,.6)'); r.addColorStop(0.55, 'rgba(0,0,0,.25)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
     const shadow = (w: number, d: number) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })); s.rotation.x = -Math.PI / 2; s.position.y = MAT_T + 0.0003; return s; };
 

@@ -7,7 +7,8 @@ import { ActionEditor, Card, DpiSlider, mouseDpi, Color, Confirm, KeyCapture, Se
 import { Keyboard } from './Keyboard';
 import { applyLook, EFFECTS, Gallery, items, LAYERS, same, soleColour } from './Gallery';
 import { Mouse, PARTS } from './Mouse';
-import { FINISHES, kbModelOf, kbPoint, MAT_T, mouseModelOf, mousePoint, mouseView, PAD, PAD_AT, Stage3D, StageSlot, useModels, type MouseColor, type Spot, type V3, type View } from './Stage3D';
+import { StageImg, usePlates } from './StageImg';
+import { FINISHES, kbModelOf, kbPoint, MAT_T, MOUSE_MID, mouseModelOf, mousePoint, mouseView, PAD, PAD_AT, Stage3D, StageSlot, useModels, type MouseColor, type Spot, type V3, type View } from './Stage3D';
 import { ANCHORS } from './MouseStage';
 
 type Page = 'home' | 'keyboard' | 'mouse' | 'profiles' | 'settings';
@@ -33,6 +34,7 @@ export default function App() {
   const intent = useRef<Intent | undefined>();
   const go = useCallback((p: Page, i?: Intent) => { intent.current = i; setPage(p); }, []);
   const models = useModels();
+  const plates = usePlates();
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const [error, setError] = useState('');
   const cfgRef = useRef<Config | null>(null);
@@ -112,7 +114,11 @@ export default function App() {
         {page === 'profiles' && <ProfilesPage {...ctx} />}
         {page === 'settings' && <SettingsPage {...ctx} />}
       </main>
-      {(models.mouse || models.keyboard) && <Stage3D mouseColor={finish(cfg, st)} mouseHere={st.mouse.connected && !st.hands_off} kbHere={st.keyboard.connected && !st.hands_off} layout={boot.layout} bank={st.bank} recording={st.recording} pressed={st.pressed}
+      {plates && <StageImg geo={plates} theme={cfg.theme} mouseColor={finish(cfg, st)} mouseHere={st.mouse.connected && !st.hands_off} kbHere={st.keyboard.connected && !st.hands_off} layout={boot.layout} bank={st.bank} recording={st.recording} pressed={st.pressed}
+        mouseModel={mouseModelOf(st.mouse.name)} kbModel={kbModelOf(st.keyboard.name)} kbLink={st.keyboard.link} mouseLink={st.mouse.link}
+        mouseCable={st.mouse.connected && !!st.mouse.battery?.charging} mouseCharging={!!st.mouse.battery?.charging}
+        kbCable={st.keyboard.connected && (st.keyboard.link === 'USB cable' || !!st.keyboard.battery?.charging || kbModelOf(st.keyboard.name) === 'deathstalker')} kbCharging={!!st.keyboard.battery?.charging} />}
+      {plates === null && (models.mouse || models.keyboard) && <Stage3D mouseColor={finish(cfg, st)} mouseHere={st.mouse.connected && !st.hands_off} kbHere={st.keyboard.connected && !st.hands_off} layout={boot.layout} bank={st.bank} recording={st.recording} pressed={st.pressed}
         mouseModel={mouseModelOf(st.mouse.name)} kbModel={kbModelOf(st.keyboard.name)} kbLink={st.keyboard.link}
         mouseCable={st.mouse.connected && !!st.mouse.battery?.charging} mouseCharging={!!st.mouse.battery?.charging}
         kbCable={st.keyboard.connected && (st.keyboard.link === 'USB cable' || !!st.keyboard.battery?.charging || kbModelOf(st.keyboard.name) === 'deathstalker')} kbCharging={!!st.keyboard.battery?.charging} />}
@@ -164,9 +170,9 @@ function HomePage(c: Ctx) {
   return (
     <div className="home">
       <div className="home-stage">
-        <StageSlot view={HOME_VIEW} padText={pad} onDevice={d => go(d)} onHover={setHot} hot={hot} />
+        <StageSlot shot="home" view={HOME_VIEW} padText={pad} onDevice={d => go(d)} onHover={setHot} hot={hot} />
         {/* Each device's name and state, printed on the felt; pointing at it (or its device) makes both glow. */}
-        {([['keyboard', 'kb', kbPoint(0.2, -1.25, MAT_T), st.keyboard, kbName(st.keyboard)], ['mouse', 'mouse', mousePoint([0, 0, -0.078]), st.mouse, mouseName(st.mouse)]] as const).map(([id, cls, p, d, name]) => (
+        {([['keyboard', 'kb', kbPoint(0.2, -1.25, MAT_T), st.keyboard, kbName(st.keyboard)], ['mouse', 'mouse', [MOUSE_MID[0], MAT_T, MOUSE_MID[2] + 0.085] as V3, st.mouse, mouseName(st.mouse)]] as const).map(([id, cls, p, d, name]) => (
           <button key={id} className={'padmark ' + cls + (hot === id ? ' hot' : '')} data-at={at(p)} onClick={() => go(id)} onMouseEnter={() => setHot(id)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(id)} onBlur={() => setHot(null)}>
             <b>{name}</b><span>{devLine(d)}</span>
           </button>
@@ -290,7 +296,7 @@ function GameTab({ boot, st, profile, editProfile, three }: Ctx & { three: boole
         <div className="gm-meter" aria-label={`${keys.length} of 16 keys`}>{Array.from({ length: 16 }, (_, i) => <i key={i} className={i < keys.length ? 'on' : ''} />)}<b>{keys.length}<small>/16</small></b></div>
       </header>
       {three
-        ? <StageSlot className="kbslot" view={KB.flat} keyColors={colors} onKey={bankOr((id, d) => { if (!d) toggle(id); })} usable={ok} />
+        ? <StageSlot className="kbslot" shot="kb_full" view={KB.flat} keyColors={colors} onKey={bankOr((id, d) => { if (!d) toggle(id); })} usable={ok} />
         : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} colors={colors} filter={gameable} onKey={(k, d) => { if (!d) toggle(k.id); }} />}
       <div className="cols under">
         <Card title="Locked in game mode" icon={Joystick}>
@@ -349,7 +355,10 @@ function LightTab({ boot, cfg, st, bank, edit, editBank, three, toPresets }: Ctx
   return (
     <>
       {three
-        ? <StageSlot className="kbslot" view={KB.top} keyColors={paint ? l.keys : null} onKey={paint ? bankOr((id, drag) => { if (!drag) remember(); apply([id]); }) : bankOr(() => {})} usable={id => paint && boot.layout.some(k => k.id === id)} />
+        ? <StageSlot className="kbslot kblight" shot="kb_light" view={KB.top} keyColors={paint ? l.keys : null} onKey={paint ? bankOr((id, drag) => { if (!drag) remember(); apply([id]); }) : bankOr(() => {})} usable={id => paint && boot.layout.some(k => k.id === id)}>
+            {/* The device's facts sit on the pad, left of the keyboard. */}
+            <div className="slot-card"><About d={st.keyboard} rows={[['Lighting frames', `${st.fps} per second`]]} /></div>
+          </StageSlot>
         : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live colors={paint ? l.keys : undefined} onBank={b => invoke('set_bank', { bank: b })}
           onKey={paint ? (k, drag) => { if (!drag) remember(); apply([k.id]); } : undefined} />}
       <div className="cols under kbmain">
@@ -401,7 +410,7 @@ function LightTab({ boot, cfg, st, bank, edit, editBank, three, toPresets }: Ctx
             <Select label="Going off" value={cfg.sleep.off_anim} options={[['crt', 'Old TV'], ['fade', 'Fade']]} onChange={v => edit(c => { c.sleep.off_anim = v; })} />
             <button className="btn" disabled={!st.keyboard.connected} onClick={() => invoke('preview_off')}>Preview off and wake</button>
           </Card>
-          <About d={st.keyboard} rows={[['Lighting frames', `${st.fps} per second`]]} />
+          {!three && <About d={st.keyboard} rows={[['Lighting frames', `${st.fps} per second`]]} />}
         </div>
       </div>
     </>
@@ -412,7 +421,7 @@ function PresetsTab({ boot, cfg, bank, edit, editBank, fail, three }: Ctx & { th
   const l = bank.lighting;
   return (
     <>
-      {three ? <StageSlot className="kbslot" view={KB.top} /> : <Keyboard layout={boot.layout} bank={0} pressed={[]} live />}
+      {three ? <StageSlot className="kbslot" shot="kb_full" view={KB.top} /> : <Keyboard layout={boot.layout} bank={0} pressed={[]} live />}
       <Gallery boot={boot} cfg={cfg} current={l} edit={edit} fail={fail} onApply={v => editBank(b => applyLook(b.lighting, v))} />
     </>
   );
@@ -425,7 +434,7 @@ function GTab({ boot, cfg, st, bank, editBank, intent, three }: Ctx & { three: b
   return (
     <>
       {three
-        ? <StageSlot className="kbslot" view={KB.g} selected={'g' + (g + 1)} onPick={id => setG(+id[1] - 1)} onKey={bankOr(id => setG(+id[1] - 1))} usable={id => /^g\d$/.test(id) || /^m[123]$/.test(id)} marked={['g' + (g + 1)]}
+        ? <StageSlot className="kbslot" shot="kb_g" view={KB.g} selected={'g' + (g + 1)} onPick={id => setG(+id[1] - 1)} onKey={bankOr(id => setG(+id[1] - 1))} usable={id => /^g\d$/.test(id) || /^m[123]$/.test(id)} marked={['g' + (g + 1)]}
           spots={bank.gkeys.map((a, i) => ({ id: 'g' + (i + 1), key: 'g' + (i + 1), side: 'l' as const, title: 'G' + (i + 1), lines: [a.type === 'default' ? 'Nothing' : describe(a, cfg.profiles)] }))} />
         : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live selected={['g' + (g + 1)]} marks={marks} filter={k => k.group === 'g'} onKey={k => setG(+k.id[1] - 1)} onBank={b => invoke('set_bank', { bank: b })} />}
       <div className="cols under">
@@ -448,7 +457,7 @@ function RemapTab({ boot, cfg, st, bank, profile, editBank, editProfile, three }
   return (
     <>
       {three
-        ? <StageSlot className="kbslot" view={KB.flat} keyColors={white} onKey={bankOr((id, d) => { if (!d) setSel(id); })} usable={id => boot.layout.some(k => k.id === id && k.scan !== 0) || /^m[123]$/.test(id)} marked={[sel]} />
+        ? <StageSlot className="kbslot" shot="kb_remap" view={KB.flat} keyColors={white} onKey={bankOr((id, d) => { if (!d) setSel(id); })} usable={id => boot.layout.some(k => k.id === id && k.scan !== 0) || /^m[123]$/.test(id)} marked={[sel]} />
         : <Keyboard layout={boot.layout} bank={st.bank} pressed={st.pressed} live selected={[sel]} marks={bank.remaps} filter={k => k.scan !== 0} onKey={(k, d) => { if (!d) setSel(k.id); }} onBank={b => invoke('set_bank', { bank: b })} />}
       <div className="cols under">
         <Card title={`${keyName(sel)} on M${st.bank + 1}`} icon={Repeat2}>
@@ -687,7 +696,7 @@ function MousePage({ boot, cfg, st, profile, edit, editProfile, intent }: Ctx) {
         {rail}
         <div className="bench studio">
           <div className="stage3d">
-            <StageSlot view={mouseView(view)} spots={spots} selected={sel ?? undefined} onPick={id => setSel(id === sel ? null : id)} nudge={gesturing} />
+            <StageSlot shot={gesturing ? 'mouse_top' : tab === 'pointer' ? 'mouse_front' : 'mouse_main'} view={mouseView(view)} spots={spots} selected={sel ?? undefined} onPick={id => setSel(id === sel ? null : id)} nudge={gesturing} />
             {gesturing && g?.type === 'gesture' && <GesturePad a={g} dir={dir} onDir={setDir} profiles={cfg.profiles} />}
             {sel && <button className="btn overview" onClick={() => setSel(null)}><ArrowLeft size={14} /> All {tab === 'buttons' ? 'buttons' : 'settings'}</button>}
           </div>

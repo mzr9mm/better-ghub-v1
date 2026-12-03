@@ -120,8 +120,26 @@ In the browser console `window.__dev({ mouse: { battery: { percent: 50, charging
 | MX Master 3 and 3S | One downloaded 3S model for both, with metal wheels and the official finishes as textures | No: licence of the download unknown |
 | G604 | Downloaded model | No |
 | DeathStalker Chroma | Rebuilt by us from Razer's layout drawing (460 x 214 x 16.5 mm), with the download's wrist rest texture | No |
+| MX Keys S and MX Keys Mini | Built by us from Logitech's product shots and published sizes (430 x 132 x 20.5 mm, 296 x 132 x 21 mm); colourways Graphite, Black, Pale Grey, and Rose for the Mini (`3d/work-new/29_mx_keys.py`) | No |
 
-`app/ui/public/models/` and the `3d/` work folder are kept out of git. Without them the app shows stand-ins: a keyboard built from its layout and a simple mouse shape, with the same lighting, clicks and labels. The Blender scripts that make and export the models are described in `3d/README.md` on the maintainer's machine.
+### Pictures instead of 3D
+
+The app shows the desk as pictures rendered in Blender, not as live 3D: far less memory and GPU. `3d/work-new/desk_scene_v2.blend` is the desk (geometry-nodes lawn, the pad 15% smaller with a geometry-nodes wave print, depth of field), lit only by a Poly Haven HDRI: Rogland Moonlit Night for the dark theme, Evening Meadow for the light one (both CC0). `3d/work-new/31_app_plates.py` renders every view into `app/ui/public/plates/`:
+
+| Pass | Makes |
+|---|---|
+| `geo` | `plates_geo.json` (per view: size, a projection from the app's 3D coordinates to the picture, each key's outline per keyboard), legend masks, device silhouettes for Home |
+| `dark`, `light` | The pictures: Home in layers (desk, each keyboard, each mouse finish, with shadows), keyboard views per keyboard, mouse views per finish |
+
+```
+blender -b desk_scene_v2.blend --python 31_app_plates.py -- geo
+blender -b desk_scene_v2.blend --python 31_app_plates.py -- dark 96
+blender -b desk_scene_v2.blend --python 31_app_plates.py -- light 96
+```
+
+`app/ui/src/StageImg.tsx` lays them over each page and draws what is live: the key lighting (each key's colour cut by the legend mask, plus a soft bleed), pressed and selected keys, clicks and painting, hover light around a device, and device states (asleep: dimmed with a searching ring; charging: a green ring, then breathing; Lightspeed, Unifying or Bluetooth: radio pulses in the link's colour; USB: a cable with light running in). Without `plates/` the app falls back to the 3D desk.
+
+`app/ui/public/models/`, `app/ui/public/plates/` and the `3d/` work folder are kept out of git. Without them the app shows stand-ins: a keyboard built from its layout and a simple mouse shape, with the same lighting, clicks and labels. The Blender scripts that make and export the models are described in `3d/README.md` on the maintainer's machine.
 
 ## Layout
 
@@ -138,7 +156,8 @@ In the browser console `window.__dev({ mouse: { battery: { percent: 50, charging
 | `app/src/main.rs` | Tauri shell |
 | `app/src/bin/cli.rs` | Hardware test tool (`info`, `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints raw traffic |
 | `app/ui` | Interface; `npm run dev` runs it in a browser on fixture data |
-| `app/ui/src/Stage3D.tsx` | The 3D desk: models, lights, cameras, labels, charge effects |
+| `app/ui/src/StageImg.tsx` | The desk as pre-rendered pictures with live lighting, clicks and device states |
+| `app/ui/src/Stage3D.tsx` | The 3D desk (fallback): models, lights, cameras, labels, charge effects |
 | `app/ui/src/Cable.ts` | Charging cable: rope simulation, plug-in animation |
 
 ## Facts measured on this hardware

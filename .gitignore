@@ -12,3 +12,5 @@ target/
 3d/
 # Derived from the third-party MX Master 3 model: personal use, not in the public repo
 app/ui/public/models/
+# Pre-rendered desk pictures: made from the models above, same rule
+app/ui/public/plates/
