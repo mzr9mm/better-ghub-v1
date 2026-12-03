@@ -1,4 +1,4 @@
-import { ArrowLeftCircle, ArrowRightCircle, ChevronRight, Disc3, Move, MousePointerClick, ToggleLeft, type LucideIcon } from 'lucide-react';
+import { ArrowLeftCircle, ArrowRightCircle, ChevronRight, Disc3, Gauge, Move, MousePointerClick, ToggleLeft, type LucideIcon } from 'lucide-react';
 import { describe, type Action, type Profile } from './api';
 
 export const PARTS: Record<string, { name: string; hint: string }> = {
@@ -83,10 +83,14 @@ const BOX_W = 218, LEFT = -62, RIGHT = 606;
 const SPOTS: Record<string, [number, number, 'l' | 'r', number, LucideIcon]> = {
   middle: [424, 86, 'r', 70, MousePointerClick], shift: [422, 157, 'r', 168, ToggleLeft], thumb: [322, 190, 'l', 110, Disc3], gesture: [276, 232, 'l', 236, Move],
   forward: [412, 503, 'l', 532, ArrowRightCircle], back: [468, 481, 'r', 430, ArrowLeftCircle],
+  // Point and scroll: the main wheel, the sensor under the palm.
+  wheel: [424, 86, 'r', 70, Disc3], pointer: [440, 300, 'r', 300, Gauge],
 };
+/** A callout: which part, its title, and what it is set to. */
+export interface Callout { id: string; name: string; value: string }
 const cut = (t: string) => (t.length > 18 ? t.slice(0, 17) + '…' : t);
 
-export function Mouse({ buttons, thumb, selected, pressed, profiles, onPick }: { buttons: Record<string, Action>; thumb: string; selected?: string; pressed: string[]; profiles: Profile[]; onPick?: (id: string) => void }) {
+export function Mouse({ buttons, thumb, selected, pressed, profiles, onPick, callouts }: { buttons: Record<string, Action>; thumb: string; selected?: string; pressed: string[]; profiles: Profile[]; onPick?: (id: string) => void; /** Other callouts than the buttons. */ callouts?: Callout[] }) {
   const cls: Cls = id => 'part' + (selected === id ? ' sel' : '') + (pressed.includes(id) ? ' down' : '') + (onPick ? ' can' : '');
   const on: On = id => ({ onClick: () => onPick?.(id) });
   return (
@@ -98,16 +102,17 @@ export function Mouse({ buttons, thumb, selected, pressed, profiles, onPick }: {
         <linearGradient id="mSteel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6f7375" /><stop offset=".3" stopColor="#e6e8e9" /><stop offset=".6" stopColor="#a5a9ab" /><stop offset="1" stopColor="#4e5254" /></linearGradient>
       </defs>
       {onPick ? <><g transform={TOP}><Top cls={cls} on={on} /></g><g transform={SIDE}><Side cls={cls} on={on} /></g></> : <Top cls={cls} on={on} />}
-      {onPick && Object.entries(SPOTS).map(([id, [ax, ay, side, y, I]]) => {
+      {onPick && (callouts ?? Object.keys(PARTS).map(id => ({ id, name: PARTS[id].name, value: id === 'thumb' ? thumb : describe(buttons[id], profiles) }))).map(({ id, name, value }) => {
+        const [ax, ay, side, y, I] = SPOTS[id];
         const x = side === 'l' ? LEFT : RIGHT, edge = side === 'l' ? LEFT + BOX_W : RIGHT, knee = edge + (side === 'l' ? 26 : -26);
         return (
-          <g key={id} className={'callout' + (selected === id ? ' sel' : '')} role="button" tabIndex={0} aria-label={PARTS[id].name} aria-pressed={selected === id} onClick={() => onPick(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(id); } }}>
+          <g key={id} className={'callout' + (selected === id ? ' sel' : '')} role="button" tabIndex={0} aria-label={name} aria-pressed={selected === id} onClick={() => onPick(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(id); } }}>
             <path className="wire" d={`M${edge} ${y}L${knee} ${ay}H${ax}`} />
             <circle cx={ax} cy={ay} r={4} />
             <rect className="box" x={x} y={y - 37} width={BOX_W} height={74} rx={10} /><rect className="tint" x={x} y={y - 37} width={BOX_W} height={74} rx={10} />
-            <text x={x + 15} y={y - 11} className="c-name">{PARTS[id].name}</text>
+            <text x={x + 15} y={y - 11} className="c-name">{name}</text>
             <I x={x + 14} y={y + 2} size={21} className="ico" />
-            <text x={x + 44} y={y + 19} className="c-val">{cut(id === 'thumb' ? thumb : describe(buttons[id], profiles))}</text>
+            <text x={x + 44} y={y + 19} className="c-val">{cut(value)}</text>
             <ChevronRight x={x + BOX_W - 25} y={y + 4} size={17} className="ico" />
           </g>
         );

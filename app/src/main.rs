@@ -38,7 +38,7 @@ fn frame(e: E) -> Vec<u8> { e.frame().concat() }
 #[tauri::command]
 fn get_config(e: E) -> Config { e.cfg.read().unwrap().clone() }
 #[tauri::command]
-fn set_config(app: AppHandle, e: E, config: Config) -> Result<(), String> { match_title_bar(&app, &config.theme); e.set_config(config) }
+fn set_config(e: E, config: Config) -> Result<(), String> { e.set_config(config) }
 #[tauri::command]
 fn choose_profile(e: E, id: String) { e.choose_profile(&id) }
 #[tauri::command]
@@ -176,8 +176,9 @@ fn leave(app: &AppHandle) {
     app.state::<Arc<Engine>>().shutdown();
     app.exit(0);
 }
-fn match_title_bar(app: &AppHandle, theme: &str) {
-    if let Some(w) = app.get_webview_window("main") { let _ = w.set_theme(Some(if theme == "light" { tauri::Theme::Light } else { tauri::Theme::Dark })); }
+/// The app is dark only: the title bar always matches.
+fn dark_title_bar(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") { let _ = w.set_theme(Some(tauri::Theme::Dark)); }
 }
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -197,7 +198,7 @@ fn main() {
             // Started here, after the single-instance check, so a second launch never touches the devices.
             let (cfg, warn) = config::load();
             let hidden = cfg.start_hidden || std::env::args().any(|a| a == "--hidden");
-            match_title_bar(app.handle(), &cfg.theme);
+            dark_title_bar(app.handle());
             let engine = Engine::start(cfg);
             if let Some(w) = warn { engine.notice(w); }
             app.manage(engine.clone());

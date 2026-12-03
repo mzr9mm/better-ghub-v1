@@ -14,3 +14,5 @@ target/
 app/ui/public/models/
 # Pre-rendered desk pictures: made from the models above, same rule
 app/ui/public/plates/
+# Card pictures rendered from third-party models: personal use, same rule
+app/ui/public/art/
