@@ -55,6 +55,7 @@ main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: minma
 .under { margin-top: 14px; }
 
 .facts { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px 16px; } .facts dt { color: var(--mute); font-size: 12.5px; } .facts dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+.facts.note { display: block; color: var(--mute); font-size: 13px; }
 .facts.bare { border: 0; padding: 0; margin: 0 0 4px; }
 
 /* keyboard drawing */

@@ -20,7 +20,7 @@ const thumbName = (t: string) => THUMB.find(x => x[0] === t)?.[1] ?? t;
 
 function Batt({ d }: { d: Device }) {
   if (!d.connected) return null;
-  if (!d.battery) return <span className="batt none">{d.link}</span>;
+  if (!d.battery) return null; // wired-only devices: the link line beside it already says so
   const b = d.battery, I = b.charging ? BatteryCharging : b.percent > 60 ? BatteryFull : b.percent > 20 ? BatteryMedium : BatteryLow;
   return <span className={'batt' + (b.charging ? ' charge' : b.percent <= 20 ? ' low' : '')} title={b.charging && b.percent === 0 ? 'Charging' : b.detail} aria-label={b.charging && b.percent === 0 ? 'Charging' : undefined}><I size={17} />{b.charging && b.percent === 0 ? '' : b.percent + '%'}</span>;
 }
@@ -153,12 +153,12 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
       <section key="kb" className="dcard kb">
         <header><KbIcon size={16} /><h2>{kbName(st.keyboard)}</h2><Batt d={st.keyboard} /><LinkLine d={st.keyboard} /></header>
         <button className="dart" aria-label={`Open ${kbName(st.keyboard)}`} onClick={() => go('keyboard')}><KbArt model={kbModel} layout={boot.layout} bank={st.bank} pressed={st.pressed} /></button>
-        <dl className="facts">
+        {st.keyboard.view_only ? <p className="facts note">Recognised only: nothing is sent to this keyboard yet.</p> : <dl className="facts">
           <div><dt>Lighting</dt><dd>{light}</dd></div>
           <div><dt>Brightness</dt><dd>{cfg.brightness}%</dd></div>
           <div><dt>Bank</dt><dd>M{st.bank + 1}</dd></div>
           {bank.gkeys.map((g, i) => <div key={i}><dt>G{i + 1}</dt><dd>{g.type === 'default' ? 'Free' : describe(g, cfg.profiles)}</dd></div>)}
-        </dl>
+        </dl>}
         <footer>
           {swap('Picture', kbPick, KB_MODELS.find(k => k[0] === kbModelOf(st.keyboard.name))![1], KB_MODELS, setKbPick)}
           {st.keyboard.view_only && <span className="tag">View only</span>}
@@ -170,12 +170,12 @@ function HomePage({ boot, cfg, st, profile, bank, go }: Ctx) {
       <section key="mouse" className="dcard mouse">
         <header><MousePointerClick size={16} /><h2>{mouseName(st.mouse)}</h2><Batt d={st.mouse} /><LinkLine d={st.mouse} /></header>
         <button className="dart" aria-label={`Open ${mouseName(st.mouse)}`} onClick={() => go('mouse')}><MouseArt model={mouseModel} finish={finishOf(cfg, st, mouseModel)} buttons={m.buttons} profiles={cfg.profiles} pressed={st.pressed} /></button>
-        <dl className="facts">
+        {st.mouse.view_only ? <p className="facts note">Recognised only: nothing is sent to this mouse yet.</p> : <dl className="facts">
           <div><dt>Pointer</dt><dd>{st.dpi} DPI</dd></div>
           <div><dt>Wheel</dt><dd>{st.ratchet ? (m.smartshift ? 'SmartShift' : 'Ratchet') : 'Free spin'}</dd></div>
           <div><dt>Thumb wheel</dt><dd>{thumbName(m.thumb)}</dd></div>
           <div><dt>Gesture</dt><dd>{describe(m.buttons.gesture, cfg.profiles)}</dd></div>
-        </dl>
+        </dl>}
         <footer>
           {swap('Picture', mousePick, MOUSE_MODELS.find(k => k[0] === mouseModelOf(st.mouse.name))![1], MOUSE_MODELS, setMousePick)}
           {st.mouse.view_only && <span className="tag">View only</span>}

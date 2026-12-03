@@ -4,44 +4,24 @@
 
 Today it controls the Logitech G915 keyboard and the MX Master 3 mouse without G HUB or Options+. It is built with Rust and Tauri and talks to the devices directly (HID++ 2.0 for Logitech). More devices are added by the people who own them; see [Add your keyboard or mouse](#add-your-keyboard-or-mouse).
 
-![Home: the keyboard and mouse on the desk](screenshot.png)
-
-| Keyboard | Mouse |
-|---|---|
-| ![Keyboard page, Lighting tab](docs/screenshots/keyboard.png) | ![Mouse page, buttons with callouts](docs/screenshots/mouse.png) |
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Changelog](#changelog)
 
 Unofficial. Not affiliated with, endorsed by or supported by Logitech or CCP Games. Their product names and trademarks are used only to say what this works with.
 
-## What works with what
-
-| Setup | Status |
-|---|---|
-| G915 full size, EU layout, cable, Lightspeed or Bluetooth | Tested |
-| G915 full size, US layout | Should work; the Enter area on screen is wrong |
-| G915 TKL, G815, G913, other keyboards | Not supported (only USB ids C33E and C541 are opened) |
-| MX Master 3, Unifying receiver or Bluetooth | Tested |
-| MX Master 3 or 3S, Bolt receiver | Receiver is opened and the features are looked up, **never tested** |
-| MX Master 3S | Shown with its own 3D model in Pale Grey or Graphite; driven like the MX Master 3, **never tested** |
-| G604 (Lightspeed or Bluetooth) | Recognised and shown in 3D, **view only**: no settings yet, never tested |
-| Razer DeathStalker Chroma, DeathStalker Essential, DeathStalker V2 / V2 Pro / V2 Pro TKL | Recognised over USB (vendor 1532) and shown in 3D, **view only**: no lighting or keys yet, never tested |
-| Linux, macOS | Not supported |
-
-## Add your keyboard or mouse
-
-Have a keyboard or mouse that is not listed, Logitech or any other brand? You can add it, with an AI coding assistant doing most of the work (Claude Opus 5.5 in Claude Code is recommended). [CONTRIBUTING.md](CONTRIBUTING.md) has the steps, a ready prompt to give the assistant, and the checklist to test it on your device. Fork, add it on a branch, open a pull request; no Git experience needed beyond those three steps. Not ready to do it yourself? [Open an issue](../../issues/new?template=new-device.md) with the device name.
-
 ## Features
 
-**Desk**
-- Home is a 3D desk: the connected keyboard and mouse stand on a felt pad, lit the way the owner balanced it in Blender, through a 50 mm lens.
-- The model switches by itself to the device that is connected (G915 or DeathStalker; MX Master 3, MX Master 3S or G604), in its real finish: MX Master 3 in Mid Grey or Graphite, 3S in Pale Grey or Graphite, read from the mouse or chosen in Settings.
-- Each device's name, link and battery are printed on the pad beside it; pointing at the name or the device makes the text glow and brings the device into the light.
-- Plugging a charging cable in: the cable slides into the device's port and hangs with real weight and wobble (a rope simulation), a green ring runs over the pad, the device's light breathes green, and the device page says "Charging" with the level.
-- The G915's Lightspeed or Bluetooth button lights up for the link in use.
-- The header always holds the desk and each device (with its link and battery), so any page is one click away; each device's sections are tabs under it.
+**Home**
+- One card for each connected keyboard and mouse, with its battery, link (Lightspeed, Unifying, Bluetooth or cable) and the settings that matter at a glance.
+- The picture follows the connected model and can be swapped by hand: G915 as a live drawing with the real key colours; MX Master 3 in Mid Grey or Graphite and MX Master 3S in Pale Grey or Graphite (read from the mouse or chosen in Settings); MX Keys S, MX Keys Mini and DeathStalker drawn from their key rows; G604 as a studio render.
+- Devices that are recognised but not driven yet say so on their card ("View only").
+- Release devices hands both back to their own memory; Take control picks them up again.
+- The header always holds Home and each device with its link and battery, so any page is one click away; each device's sections are tabs under it.
+- Dark only, no 3D: about 430 MB with WebView2, under 1% CPU, no GPU load at rest, a 10 MB exe.
 
 **Keyboard**
-- Per-key colours, painted on a live picture of the keyboard, for each of M1, M2 and M3.
+- Per-key colours, painted on a live picture of the keyboard, for each of M1, M2 and M3. Battery, link, firmware and lighting rate sit under the board.
 - 20 animations, including ones that answer key presses (ripple, shockwave, lightning, fireworks and more). Press effects can also be laid over any colours.
 - Presets: ready-made ones, your own, favourites, and looks shared as text; previews play on hover.
 - G1-G5 on three banks, and remapping of ordinary keys.
@@ -53,17 +33,50 @@ Have a keyboard or mouse that is not listed, Logitech or any other brand? You ca
 - Game mode animations on the keyboard: starting revs the F row like a rev counter, launches a white-hot streak across the board and explodes out of WASD; stopping waves a chequered flag, clears the smoke and brings the lighting back. Played from the Game mode tab (the physical key is not hooked up yet).
 
 **Mouse**
-- DPI, SmartShift, ratchet or free spin, wheel direction.
+- A picture of the mouse with each setting in a callout beside the part it belongs to: wheel click, mode, back, forward, gesture button and thumb wheel; on Point and scroll, the pointer speed, wheel and thumb wheel.
+- DPI with a slider over the range the mouse reports, SmartShift, ratchet or free spin, wheel direction.
 - Thumb wheel: smooth or notched sideways scroll, Shift + scroll, zoom, volume, tabs, or your own two actions.
-- Wheel click, mode, back, forward and gesture buttons are reassignable; the gesture button has a tap action and four directions.
+- The gesture button has a tap action and four directions.
+- Battery, link, firmware, pointer range and the colour finish sit under the picture.
 
-**Actions** for keys, buttons and gestures: shortcuts, macros, typed text, mouse buttons, open an app, file or link, run a PowerShell command, switch profile or bank, DPI cycle, DPI while held, wheel mode, lights on/off.
+**Actions** for keys, buttons and gestures, in one picker with a single search over three lists (Commands, Keys, Macros) whose groups fold open and closed: shortcuts, macros, typed text, mouse buttons, open an app, file or link, run a PowerShell command, switch profile or bank, DPI cycle, DPI while held, wheel mode, lights on/off, a native microphone mute, Teams, Zoom, Meet, Game Bar and Steam shortcuts, and F13-F19 for Discord or OBS.
 
 **Profiles** that follow the app in front, or a locked profile (the padlock beside the profile list) that stays whatever app is in front, also after a restart.
 
 **EVE Online lights**: damage, repairs, tackle, jumps and bounties shown on the keyboard. It only reads the game log files EVE writes; nothing is sent to the game, and the ready-made EVE profile has no macros. F1-F8 are marked as modules in the EVE profile only.
 
-**App**: dark and light theme, tray, start with Windows, battery levels, and an activity log.
+**App**: tray, start with Windows, Bluetooth for both devices, charging shown as it happens, and an activity log.
+
+## Screenshots
+
+![Home: a card for each connected device](docs/screenshots/home.png)
+
+| Another keyboard and mouse | Keyboard, Lighting |
+|---|---|
+| ![Home with a Razer DeathStalker (view only) and an MX Master 3S in Pale Grey](docs/screenshots/home-other.png) | ![Keyboard page: live board, device facts under it, lighting and idle cards](docs/screenshots/keyboard.png) |
+
+| Mouse, Buttons | Action picker |
+|---|---|
+| ![Mouse page: callouts at each button, device strip under the picture, inspector on the right](docs/screenshots/mouse.png) | ![Action picker searching "vol" across Commands, Keys and Macros](docs/screenshots/picker.png) |
+
+## What works with what
+
+| Setup | Status |
+|---|---|
+| G915 full size, EU layout, cable, Lightspeed or Bluetooth | Tested |
+| G915 full size, US layout | Should work; the Enter area on screen is wrong |
+| G915 TKL, G815, G913, other keyboards | Not supported (only USB ids C33E and C541 are opened) |
+| MX Master 3, Unifying receiver or Bluetooth | Tested |
+| MX Master 3 or 3S, Bolt receiver | Receiver is opened and the features are looked up, **never tested** |
+| MX Master 3S | Pictured in Pale Grey or Graphite; driven like the MX Master 3, **never tested** |
+| G604 (Lightspeed or Bluetooth) | Recognised and pictured, **view only**: no settings yet, never tested |
+| Razer DeathStalker Chroma, DeathStalker Essential, DeathStalker V2 / V2 Pro / V2 Pro TKL | Recognised over USB (vendor 1532) and pictured, **view only**: no lighting or keys yet, never tested |
+| MX Keys S, MX Keys Mini | Pictures only (pick them under Picture on Home); not recognised yet |
+| Linux, macOS | Not supported |
+
+## Add your keyboard or mouse
+
+Have a keyboard or mouse that is not listed, Logitech or any other brand? You can add it, with an AI coding assistant doing most of the work (Claude Opus 5.5 in Claude Code is recommended). [CONTRIBUTING.md](CONTRIBUTING.md) has the steps, a ready prompt to give the assistant, and the checklist to test it on your device. Fork, add it on a branch, open a pull request; no Git experience needed beyond those three steps. Not ready to do it yourself? [Open an issue](../../issues/new?template=new-device.md) with the device name.
 
 ## Before you run it
 
@@ -100,7 +113,7 @@ SHEET=game_sheet.ppm cargo test --release --lib game_sheet -- --ignored
 
 **On hardware**: `cargo run --release --bin bghub-cli -- info` (also `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints the raw HID++ traffic. The app's own log, `%APPDATA%\Better G-Hub\log.txt`, records each step (connections, links, profile switches, charging started or stopped, game mode animations).
 
-**Interface on fixture data** (`npm run dev` in `app/ui`, then open `http://localhost:1430`): the address can pick the devices and their state.
+**Interface on fixture data** (`npm run dev` in `app/ui`, then open `http://localhost:1430`): the address can pick the devices and their state. The screenshots in this README are taken this way.
 
 | Query | Effect |
 |---|---|
@@ -108,38 +121,21 @@ SHEET=game_sheet.ppm cargo test --release --lib game_sheet -- --ignored
 | `?kb=Razer DeathStalker Chroma` | Which keyboard is connected |
 | `?link=usb` / `Bluetooth` | Keyboard link |
 | `?charge=mouse,kb` | Devices start charging |
-| `?placeholder` | Stand-in models, as for a device without its own |
 
-In the browser console `window.__dev({ mouse: { battery: { percent: 50, charging: true, detail: '' } } })` changes the state live, for example to watch the cable plug in and the charge ring.
+In the browser console `window.__dev({ mouse: { battery: { percent: 50, charging: true, detail: '' } } })` changes the state live, for example to see a device start charging.
 
-## 3D models
+## Pictures
 
-| Device | Model | In this repository |
-|---|---|---|
-| G915 | Built by us in Blender (`3d/work/13_g915_v2.py`) | No (generated into `app/ui/public/models/`) |
-| MX Master 3 and 3S | One downloaded 3S model for both, with metal wheels and the official finishes as textures | No: licence of the download unknown |
-| G604 | Downloaded model | No |
-| DeathStalker Chroma | Rebuilt by us from Razer's layout drawing (460 x 214 x 16.5 mm), with the download's wrist rest texture | No |
-| MX Keys S and MX Keys Mini | Built by us from Logitech's product shots and published sizes (430 x 132 x 20.5 mm, 296 x 132 x 21 mm); colourways Graphite, Black, Pale Grey, and Rose for the Mini (`3d/work-new/29_mx_keys.py`) | No |
+Every device picture is flat and drawn in code, except one:
 
-### Pictures instead of 3D
-
-The app shows the desk as pictures rendered in Blender, not as live 3D: far less memory and GPU. `3d/work-new/desk_scene_v2.blend` is the desk (geometry-nodes lawn, the pad 15% smaller with a geometry-nodes wave print, depth of field), lit only by a Poly Haven HDRI: Rogland Moonlit Night for the dark theme, Evening Meadow for the light one (both CC0). `3d/work-new/31_app_plates.py` renders every view into `app/ui/public/plates/`:
-
-| Pass | Makes |
+| Device | Picture |
 |---|---|
-| `geo` | `plates_geo.json` (per view: size, a projection from the app's 3D coordinates to the picture, each key's outline per keyboard), legend masks, device silhouettes for Home |
-| `dark`, `light` | The pictures: Home in layers (desk, each keyboard, each mouse finish, with shadows), keyboard views per keyboard, mouse views per finish |
+| G915 | Live drawing from the key layout (`Keyboard.tsx`), lit with the real key colours |
+| MX Master 3 and 3S | Drawn by hand (`Mouse.tsx`), in the official finishes |
+| MX Keys S, MX Keys Mini, DeathStalker | Built from rows of key caps (`DeviceArt.tsx`) |
+| G604 | A studio render of a downloaded model (`3d/work-new/32_card_g604.py`, Cycles), kept out of git in `app/ui/public/art/` because the model's licence is unknown. Without it the card shows a plain mouse icon |
 
-```
-blender -b desk_scene_v2.blend --python 31_app_plates.py -- geo
-blender -b desk_scene_v2.blend --python 31_app_plates.py -- dark 96
-blender -b desk_scene_v2.blend --python 31_app_plates.py -- light 96
-```
-
-`app/ui/src/StageImg.tsx` lays them over each page and draws what is live: the key lighting (each key's colour cut by the legend mask, plus a soft bleed), pressed and selected keys, clicks and painting, hover light around a device, and device states (asleep: dimmed with a searching ring; charging: a green ring, then breathing; Lightspeed, Unifying or Bluetooth: radio pulses in the link's colour; USB: a cable with light running in). Without `plates/` the app falls back to the 3D desk.
-
-`app/ui/public/models/`, `app/ui/public/plates/` and the `3d/` work folder are kept out of git. Without them the app shows stand-ins: a keyboard built from its layout and a simple mouse shape, with the same lighting, clicks and labels. The Blender scripts that make and export the models are described in `3d/README.md` on the maintainer's machine.
+The 3D desk of earlier versions (three.js, then Blender-rendered pictures of a desk) was dropped on 3 December 2026: it cost memory and GPU for decoration. The `3d/` work folder with the Blender models and scripts stays on the maintainer's machine.
 
 ## Layout
 
@@ -156,9 +152,11 @@ blender -b desk_scene_v2.blend --python 31_app_plates.py -- light 96
 | `app/src/main.rs` | Tauri shell |
 | `app/src/bin/cli.rs` | Hardware test tool (`info`, `lights`, `mouse`, `engine`); `BGHUB_TRACE=1` prints raw traffic |
 | `app/ui` | Interface; `npm run dev` runs it in a browser on fixture data |
-| `app/ui/src/StageImg.tsx` | The desk as pre-rendered pictures with live lighting, clicks and device states |
-| `app/ui/src/Stage3D.tsx` | The 3D desk (fallback): models, lights, cameras, labels, charge effects |
-| `app/ui/src/Cable.ts` | Charging cable: rope simulation, plug-in animation |
+| `app/ui/src/App.tsx` | Pages: Home cards, keyboard and mouse tabs, profiles, settings |
+| `app/ui/src/devices.ts`, `DeviceArt.tsx` | Which model stands for each connected device, and its picture |
+| `app/ui/src/Keyboard.tsx`, `Mouse.tsx` | The live G915 drawing and the MX Master drawing with callouts |
+| `app/ui/src/controls.tsx`, `assign.ts` | The action picker (search, Commands, Keys, Macros) and its lists |
+| `tools/measure.ps1`, `compare.ps1` | RAM, CPU and GPU of the app and its WebView2, and an old-vs-new comparison |
 
 ## Facts measured on this hardware
 
@@ -178,8 +176,53 @@ blender -b desk_scene_v2.blend --python 31_app_plates.py -- light 96
 - `GetLastInputInfo` can be slightly ahead of `GetTickCount`; compare signed, or the lights go off mid-typing.
 - Logitech's LampArray service (`logi_lamparray_service`, starts with Windows even without G HUB) takes the G915's lighting control away. The app takes it back and logs it; `tools/lamparray-off.ps1` disables the service, `lamparray-on.ps1` undoes it.
 
+## Changelog
+
+Newest first. Dates are when the work landed on `main`.
+
+### 3 December 2026: back to basics
+- The 3D desk, the grass and mouse pad scene and the light theme are gone. Home is one card per connected device, with a picture that follows the detected model and can be swapped.
+- New G604 picture, rendered in Blender; MX Keys S, MX Keys Mini and DeathStalker drawn from key rows; the DeathStalker brightened.
+- Action picker: one search over everything, three lists (Commands, Keys, Macros) instead of five, groups that fold, the current one open.
+- Mouse page: Point and scroll uses the picture with callouts too; battery, link, firmware, pointer range and colour moved under the picture. Keyboard facts moved under the board; tighter spacing throughout.
+- Devices that are only recognised say "Recognised only" on their Home card instead of showing settings that are not sent to them.
+- Measured against the 3D build, both started fresh: memory 470 to 427 MB, CPU 2.1% to under 1%, GPU 14% to about 0%, exe 53 to 10 MB. `tools/measure.ps1` and `compare.ps1` do the measuring.
+- README: feature list, new screenshots, this changelog.
+
+### 3 December 2026: pictures instead of live 3D
+- The desk drawn from pictures rendered in Blender, with live key colours, hover light and link, charge and cable effects over them; three.js kept only as a fallback. Replaced the same day by the cards above.
+- MX Keys S and MX Keys Mini pictured.
+
+### 3 December 2026: 3D desk, charging, profile lock
+- Device models switch with the connected device: MX Master 3 and 3S in their official finishes; G604 and Razer DeathStalker keyboards recognised and shown view only.
+- Charging cable with rope physics, a plug-in animation and a charge ring; charge state read every 5 s and logged.
+- Profile lock that holds whatever app is in front, also after a restart.
+- Game mode start and stop animations on the keyboard, with tests and a contact sheet.
+
+### 2 December 2026: Bluetooth, assignments, game mode, contributors
+- Bluetooth for the G915 and MX Master 3; any Logitech Bluetooth id is tried.
+- DPI slider over the range the mouse reports; the mouse colour read from the mouse; firmware versions shown.
+- Assignments with microphone mute, Teams, Zoom, Meet, Game Bar and Steam shortcuts, F13-F19 for Discord and OBS, gesture sets.
+- Game mode tab: up to 16 keys the keyboard's own game mode button turns off.
+- Contributor guide with a prompt for adding a device with an AI assistant, issue and pull request templates, the mission statement.
+
+### 1 December 2026: public release
+- MIT licence, the repository made public, GitHub checks (interface build, tests, app build).
+- Keyboard picture drawn in code instead of made from product photos.
+- EVE module colours on F1-F8 only in the EVE profile.
+
+### 1 December 2026: v1.1.0
+- Lighting holds up: control is taken back when the keyboard drops it, other programs' lighting commands are detected and undone, no periodic effect reset, false idle readings ignored.
+- Nine new animations, key-press layers, and a gallery with saved and shared looks.
+- EVE Online event lights, read from the game's own logs.
+- Redesigned interface with cards and an inspector; MX Master 3 redrawn.
+- Scripts to turn Logitech's LampArray service off and back on.
+
+### 30 November 2026: v1.0.0
+- First version: a native controller for the G915 and MX Master 3 with per-key lighting, G-keys and M banks, macros, remaps, gestures, the thumb wheel and per-app profiles.
+
 ## Licence
 
-[MIT](LICENSE). The mouse drawing was made by hand with product photos as reference. Third-party packages keep their own licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, and MPL-2.0 for a few unmodified crates); see `app/Cargo.lock` and `app/ui/package-lock.json`.
+[MIT](LICENSE). The mouse drawing was made by hand with product photos as reference. The G604 render is not part of the repository. Third-party packages keep their own licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, and MPL-2.0 for a few unmodified crates); see `app/Cargo.lock` and `app/ui/package-lock.json`.
 
 Earlier versions in the git history contain a keyboard picture made from Logitech product photos. It is not covered by the MIT licence; do not reuse it.

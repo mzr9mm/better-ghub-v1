@@ -61,7 +61,7 @@ What the work usually touches:
 | Key positions and LED ids | `app/src/layout.rs` |
 | Driver differences (no G-keys, other feature numbers) | `app/src/g915.rs`, chosen by the features the device reports |
 | Name on screen | `app/ui/src/App.tsx` |
-| 3D model (optional) | Without one, the app builds a stand-in keyboard from the layout (see "3D models" below). If you build a model, it must be your own work (no product photos or downloaded models with unclear licences) |
+| Picture (optional) | Without one, the card shows a plain icon (see "Pictures" below) |
 
 ### Adding a mouse
 
@@ -77,9 +77,9 @@ Today the engine knows exactly two devices: `engine.rs` holds a `G915` and an `M
 
 Protocol knowledge from GPL projects (OpenRazer, Solaar, libratbag, OpenRGB) may be read to learn how a device talks, but no code may be copied: write it fresh. A vendor's own software must not be needed at runtime; quit it while testing.
 
-## 3D models
+## Pictures
 
-A device without a model gets a stand-in: a plain keyboard built from its layout (lighting, clicks and callouts all work on it) or a simple mouse shape. Dev builds show the stand-ins with `?placeholder` in the address. Do not add models you did not make; the maintainer adds real models later. A real keyboard model uses the same names as the stand-in: a group per key named by its key id, a material `Cap`, a material `led_<id>` for the lit legend, and a `Deck`.
+Device pictures are flat and drawn in code: add your model to `app/ui/src/devices.ts` and draw it in `DeviceArt.tsx` (a keyboard can be built from rows of key caps, like the MX Keys and DeathStalker). It must be your own work: no product photos, renders of downloaded models, or images with unclear licences.
 
 ## Rules
 
